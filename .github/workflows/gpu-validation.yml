@@ -1,45 +1,75 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate mintrace-verified algorithm
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
-    env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+    name: mintrace-verified
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: Nixtla/hierarchicalforecast
+        ref: 4f328558f8a7f4e53b55c0f70cc44ce1c78d714d
+        persist-credentials: false
+    - name: Apply verified change
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo ZGlmZiAtLWdpdCBhL2hpZXJhcmNoaWNhbGZvcmVjYXN0L21ldGhvZHMucHkgYi9oaWVyYXJjaGljYWxmb3JlY2FzdC9tZXRob2RzLnB5CmluZGV4IDUyMmMwNzMuLjQwNzQ3MWEgMTAwNjQ0Ci0tLSBhL2hpZXJhcmNoaWNhbGZvcmVjYXN0L21ldGhvZHMucHkKKysrIGIvaGllcmFyY2hpY2FsZm9yZWNhc3QvbWV0aG9kcy5weQpAQCAtMTczMSwyMyArMTczMSwzNCBAQCBjbGFzcyBNaW5UcmFjZVNwYXJzZShNaW5UcmFjZSk6CiAgICAgICAgICAgICAgICAgZiJtaW5fdHJhY2UgKHtzZWxmLm1ldGhvZH0pIG5lZWRzIGNvdmFyaWFuY2UgbWF0cml4IHRvIGJlIHBvc2l0aXZlIGRlZmluaXRlIChub3QgbmFuKS4iCiAgICAgICAgICAgICApCiAKLSAgICAgICAgTSA9IHNwYXJzZS5zcGRpYWdzKG5wLnJlY2lwcm9jYWwoV19kaWFnKSwgMCwgV19kaWFnLnNpemUsIFdfZGlhZy5zaXplKQotICAgICAgICBSID0gc3BhcnNlLmNzcl9tYXRyaXgoUy5UIEAgTSkKKyAgICAgICAgcHJlY2lzaW9uID0gbnAucmVjaXByb2NhbChXX2RpYWcpCisgICAgICAgIFIgPSBTLlQubXVsdGlwbHkocHJlY2lzaW9uKS50b2NzcigpCisKKyAgICAgICAgIyBTb2x2ZSB0aGUgd2VpZ2h0ZWQgbm9ybWFsIGVxdWF0aW9ucyB3aXRob3V0IGZvcm1pbmcgUy5UIEAgV14tMSBAIFMuCisgICAgICAgICMgSXRzIGRpYWdvbmFsIGlzIGNoZWFwIHRvIGNvbXB1dGUgZnJvbSB0aGUgbm9uemVyb3Mgb2YgUywgZXZlbiB3aGVuCisgICAgICAgICMgdGhlIG5vcm1hbCBtYXRyaXggaXRzZWxmIGlzIGRlbnNlLiBSZXVzZSBib3RoIG9wZXJhdG9ycyBhY3Jvc3MgaG9yaXpvbnMuCisgICAgICAgIEEgPSBzcGFyc2UubGluYWxnLkxpbmVhck9wZXJhdG9yKAorICAgICAgICAgICAgKG5fYm90dG9tLCBuX2JvdHRvbSksIG1hdHZlYz1sYW1iZGEgdjogUiBAIChTIEAgdiksIGR0eXBlPVIuZHR5cGUKKyAgICAgICAgKQorICAgICAgICBkaWFnb25hbCA9IG5wLmFzYXJyYXkoUy5wb3dlcigyKS5UIEAgcHJlY2lzaW9uKS5yYXZlbCgpCisgICAgICAgIGlmIG5wLmFueShkaWFnb25hbCA8PSAwKToKKyAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoIlRoZSBzdW1taW5nIG1hdHJpeCBoYXMgYW4gZW1wdHkgYm90dG9tLWxldmVsIGNvbHVtbi4iKQorICAgICAgICBpbnZfZGlhZ29uYWwgPSBucC5yZWNpcHJvY2FsKGRpYWdvbmFsKQorICAgICAgICBwcmVjb25kaXRpb25lciA9IHNwYXJzZS5saW5hbGcuTGluZWFyT3BlcmF0b3IoCisgICAgICAgICAgICBBLnNoYXBlLCBtYXR2ZWM9bGFtYmRhIHY6IGludl9kaWFnb25hbCAqIHYucmF2ZWwoKSwgZHR5cGU9Ui5kdHlwZQorICAgICAgICApCiAKLSAgICAgICAgIyBUaGUgaW1wbGVtZW50YXRpb24gb2YgUCBhY3Rpbmcgb24gYSB2ZWN0b3I6CiAgICAgICAgIGRlZiBnZXRfUF9hY3Rpb24oeSk6CiAgICAgICAgICAgICBiID0gUiBAIHkKLQotICAgICAgICAgICAgQSA9IHNwYXJzZS5saW5hbGcuTGluZWFyT3BlcmF0b3IoCi0gICAgICAgICAgICAgICAgKGIuc2l6ZSwgYi5zaXplKSwgbWF0dmVjPWxhbWJkYSB2OiBSIEAgKFMgQCB2KQotICAgICAgICAgICAgKQotCi0gICAgICAgICAgICB4X3RpbGRlLCBleGl0X2NvZGUgPSBzcGFyc2UubGluYWxnLmJpY2dzdGFiKEEsIGIsIGF0b2w9MWUtNSkKLQorICAgICAgICAgICAgeF90aWxkZSwgaW5mbyA9IHNwYXJzZS5saW5hbGcuY2coQSwgYi5yYXZlbCgpLCBNPXByZWNvbmRpdGlvbmVyLCBhdG9sPTAuMCkKKyAgICAgICAgICAgIGlmIGluZm8gIT0gMDoKKyAgICAgICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoCisgICAgICAgICAgICAgICAgICAgIGYiTWluVHJhY2VTcGFyc2UgKHtzZWxmLm1ldGhvZH0pIGRpZCBub3QgY29udmVyZ2UgKENHIGluZm89e2luZm99KS4iCisgICAgICAgICAgICAgICAgKQogICAgICAgICAgICAgcmV0dXJuIHhfdGlsZGUKIAogICAgICAgICBQID0gc3BhcnNlLmxpbmFsZy5MaW5lYXJPcGVyYXRvcigKLSAgICAgICAgICAgIChTLnNoYXBlWzFdLCB5X2hhdC5zaGFwZVswXSksIG1hdHZlYz1nZXRfUF9hY3Rpb24KKyAgICAgICAgICAgIChuX2JvdHRvbSwgeV9oYXQuc2hhcGVbMF0pLCBtYXR2ZWM9Z2V0X1BfYWN0aW9uLCBkdHlwZT1SLmR0eXBlCiAgICAgICAgICkKICAgICAgICAgVyA9IHNwYXJzZS5zcGRpYWdzKFdfZGlhZywgMCwgV19kaWFnLnNpemUsIFdfZGlhZy5zaXplKQogCmRpZmYgLS1naXQgYS90ZXN0cy90ZXN0X21pbnRyYWNlX3NwYXJzZS5weSBiL3Rlc3RzL3Rlc3RfbWludHJhY2Vfc3BhcnNlLnB5Cm5ldyBmaWxlIG1vZGUgMTAwNjQ0CmluZGV4IDAwMDAwMDAuLjk4ZmQ0YmQKLS0tIC9kZXYvbnVsbAorKysgYi90ZXN0cy90ZXN0X21pbnRyYWNlX3NwYXJzZS5weQpAQCAtMCwwICsxLDQzIEBACitpbXBvcnQgbnVtcHkgYXMgbnAKK2ltcG9ydCBweXRlc3QKK2Zyb20gc2NpcHkgaW1wb3J0IHNwYXJzZQorCitmcm9tIGhpZXJhcmNoaWNhbGZvcmVjYXN0Lm1ldGhvZHMgaW1wb3J0IE1pblRyYWNlU3BhcnNlCisKKworQHB5dGVzdC5tYXJrLnBhcmFtZXRyaXplKCJtZXRob2QiLCBbIm9scyIsICJ3bHNfc3RydWN0IiwgIndsc192YXIiXSkKK2RlZiB0ZXN0X21pbnRyYWNlX3NwYXJzZV9tYXRjaGVzX3dlaWdodGVkX2xlYXN0X3NxdWFyZXNfYXRfc21hbGxfc2NhbGVzKG1ldGhvZCk6CisgICAgIyBSZWdpb24gYW5kIHByb2R1Y3QgYWdncmVnYXRlcyBmb3JtIGEgZ3JvdXBlZCAobm9uLXRyZWUpIGhpZXJhcmNoeS4KKyAgICBzdW1taW5nID0gbnAuY29uY2F0ZW5hdGUoCisgICAgICAgIFsKKyAgICAgICAgICAgIG5wLm9uZXMoKDEsIDQpKSwKKyAgICAgICAgICAgIFtbMSwgMSwgMCwgMF0sIFswLCAwLCAxLCAxXSwgWzEsIDAsIDEsIDBdLCBbMCwgMSwgMCwgMV1dLAorICAgICAgICAgICAgbnAuZXllKDQpLAorICAgICAgICBdCisgICAgKQorICAgIHJuZyA9IG5wLnJhbmRvbS5kZWZhdWx0X3JuZyg0MikKKyAgICB5X2hhdCA9IHJuZy5ub3JtYWwoc2l6ZT0oOSwgMykpICogWzFlLTksIDEuMCwgMC4wXQorICAgIGluc2FtcGxlID0gcm5nLm5vcm1hbChzaXplPSg5LCAxMikpICogbnAuZ2VvbXNwYWNlKDAuMDEsIDEwLCA5KVs6LCBOb25lXQorICAgIHplcm9zID0gbnAuemVyb3NfbGlrZShpbnNhbXBsZSkKKyAgICB2YXJpYW5jZSA9IHsKKyAgICAgICAgIm9scyI6IG5wLm9uZXMoOSksCisgICAgICAgICJ3bHNfc3RydWN0Ijogc3VtbWluZy5zdW0oYXhpcz0xKSwKKyAgICAgICAgIndsc192YXIiOiBpbnNhbXBsZS52YXIoYXhpcz0xLCBkZG9mPTEpLAorICAgIH1bbWV0aG9kXQorICAgIHdlaWdodHMgPSBucC5zcXJ0KHZhcmlhbmNlKVs6LCBOb25lXQorICAgIGJvdHRvbSA9IG5wLmxpbmFsZy5sc3RzcShzdW1taW5nIC8gd2VpZ2h0cywgeV9oYXQgLyB3ZWlnaHRzLCByY29uZD1Ob25lKVswXQorICAgIHJlY29uY2lsZXIgPSBNaW5UcmFjZVNwYXJzZShtZXRob2QpCisgICAgcmVzdWx0ID0gcmVjb25jaWxlci5maXRfcHJlZGljdCgKKyAgICAgICAgc3BhcnNlLmNzcl9tYXRyaXgoc3VtbWluZyksIHlfaGF0LCB5X2luc2FtcGxlPWluc2FtcGxlLCB5X2hhdF9pbnNhbXBsZT16ZXJvcworICAgIClbIm1lYW4iXQorICAgIG5wLnRlc3RpbmcuYXNzZXJ0X2FsbGNsb3NlKHJlc3VsdFs6LCAwXSwgKHN1bW1pbmcgQCBib3R0b20pWzosIDBdLCBhdG9sPTFlLTE3KQorICAgIG5wLnRlc3RpbmcuYXNzZXJ0X2FsbGNsb3NlKHJlc3VsdFs6LCAxOl0sIChzdW1taW5nIEAgYm90dG9tKVs6LCAxOl0sIGF0b2w9MWUtOCkKKworCitkZWYgdGVzdF9taW50cmFjZV9zcGFyc2VfcmVwb3J0c19mYWlsZWRfc29sdmVzKG1vbmtleXBhdGNoKToKKyAgICBkZWYgZGlkX25vdF9jb252ZXJnZShvcGVyYXRvciwgcmhzLCAqKmt3YXJncyk6CisgICAgICAgIHJldHVybiBucC56ZXJvc19saWtlKHJocyksIDUKKworICAgIG1vbmtleXBhdGNoLnNldGF0dHIoc3BhcnNlLmxpbmFsZywgImNnIiwgZGlkX25vdF9jb252ZXJnZSkKKyAgICB3aXRoIHB5dGVzdC5yYWlzZXMoUnVudGltZUVycm9yLCBtYXRjaD0iTWluVHJhY2VTcGFyc2UuKmRpZCBub3QgY29udmVyZ2UiKToKKyAgICAgICAgTWluVHJhY2VTcGFyc2UoIm9scyIpLmZpdF9wcmVkaWN0KHNwYXJzZS5leWUoMiwgZm9ybWF0PSJjc3IiKSwgbnAub25lcygoMiwgMSkpKQo=
+        | base64 -d | git apply -
+
+        git diff --check'
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Run tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        export CMAKE_BUILD_PARALLEL_LEVEL=2
+
+        git submodule update --init --depth 1 external_libs/eigen
+
+        python -m pip install -e . pytest pytest-cov datasetsforecast "polars<=1.32.0"
+        ruff
+
+        git show HEAD:hierarchicalforecast/methods.py > /tmp/methods-before.py
+
+        cp hierarchicalforecast/methods.py /tmp/methods-after.py
+
+        cp /tmp/methods-before.py hierarchicalforecast/methods.py
+
+        set +e
+
+        python -m pytest -q -o addopts='''' tests/test_mintrace_sparse.py > /tmp/before.log
+        2>&1
+
+        before=$?
+
+        set -e
+
+        cat /tmp/before.log
+
+        test "$before" -eq 1
+
+        grep -F ''4 failed'' /tmp/before.log
+
+        cp /tmp/methods-after.py hierarchicalforecast/methods.py
+
+        ruff check --no-fix hierarchicalforecast/methods.py tests/test_mintrace_sparse.py
+
+        ruff format --check tests/test_mintrace_sparse.py
+
+        python -m pytest -q -o addopts='''' tests/test_mintrace_sparse.py tests/test_methods.py
+        tests/test_core.py
+
+
+        echo ZnJvbSB0aW1lIGltcG9ydCBwZXJmX2NvdW50ZXIKZnJvbSBzdGF0aXN0aWNzIGltcG9ydCBtZWRpYW4KaW1wb3J0IG51bXB5IGFzIG5wCmZyb20gc2NpcHkgaW1wb3J0IHNwYXJzZQpmcm9tIGRhdGFzZXRzZm9yZWNhc3QuaGllcmFyY2hpY2FsIGltcG9ydCBIaWVyYXJjaGljYWxEYXRhCmZyb20gaGllcmFyY2hpY2FsZm9yZWNhc3QubWV0aG9kcyBpbXBvcnQgTWluVHJhY2VTcGFyc2UKCmRlZiBsZWdhY3kocywgZm9yZWNhc3QsIHZhcmlhbmNlKToKICAgIHIgPSBzLlQgQCBzcGFyc2UuZGlhZ3MoMSAvIHZhcmlhbmNlKQogICAgcmVzdWx0ID0gW10KICAgIGZvciB5IGluIGZvcmVjYXN0LlQ6CiAgICAgICAgYiA9IHIgQCB5CiAgICAgICAgYSA9IHNwYXJzZS5saW5hbGcuTGluZWFyT3BlcmF0b3IoKHMuc2hhcGVbMV0sIHMuc2hhcGVbMV0pLCBtYXR2ZWM9bGFtYmRhIHg6IHIgQCAocyBAIHgpKQogICAgICAgIHgsIGluZm8gPSBzcGFyc2UubGluYWxnLmJpY2dzdGFiKGEsIGIsIGF0b2w9MWUtNSkKICAgICAgICByZXN1bHQuYXBwZW5kKHgpCiAgICByZXR1cm4gcyBAIG5wLmNvbHVtbl9zdGFjayhyZXN1bHQpCgpkZWYgcmVjb25jaWxlKHMsIGZvcmVjYXN0LCByZXNpZHVhbHMsIG1ldGhvZCk6CiAgICByZXR1cm4gTWluVHJhY2VTcGFyc2UobWV0aG9kKS5maXRfcHJlZGljdCgKICAgICAgICBzLCBmb3JlY2FzdCwgeV9pbnNhbXBsZT1yZXNpZHVhbHMsIHlfaGF0X2luc2FtcGxlPW5wLnplcm9zX2xpa2UocmVzaWR1YWxzKQogICAgKVsibWVhbiJdCgpyb3dzLCBzdW1taW5nLCBfID0gSGllcmFyY2hpY2FsRGF0YS5sb2FkKCIvdG1wL2hpZXItZGF0YSIsICJUb3VyaXNtU21hbGwiKQppZHMgPSBzdW1taW5nWyJ1bmlxdWVfaWQiXSBpZiAidW5pcXVlX2lkIiBpbiBzdW1taW5nIGVsc2Ugc3VtbWluZy5pbmRleApzdW1taW5nID0gc3VtbWluZy5kcm9wKGNvbHVtbnM9WyJ1bmlxdWVfaWQiXSwgZXJyb3JzPSJpZ25vcmUiKQpzZXJpZXMgPSByb3dzLnBpdm90KGluZGV4PSJ1bmlxdWVfaWQiLCBjb2x1bW5zPSJkcyIsIHZhbHVlcz0ieSIpLnJlaW5kZXgoaWRzKQphc3NlcnQgbm90IHNlcmllcy5pc25hKCkuYW55KCkuYW55KCkKcyA9IHNwYXJzZS5jc3JfbWF0cml4KHN1bW1pbmcudG9fbnVtcHkoZHR5cGU9ZmxvYXQpKQp5ID0gc2VyaWVzLnRvX251bXB5KGR0eXBlPWZsb2F0KQphc3NlcnQgcy5zaGFwZVswXSA9PSB5LnNoYXBlWzBdCm5wLnRlc3RpbmcuYXNzZXJ0X2FsbGNsb3NlKHMgQCB5Wy1zLnNoYXBlWzFdOl0sIHksIGF0b2w9MWUtOCkKIyBUd28gYmFzZSBmb3JlY2FzdGVyczogcmVjZW50LXF1YXJ0ZXIgYXZlcmFnZXMgYXQgbm9uLWxlYWYgbGV2ZWxzLCBzZWFzb25hbCBuYWl2ZSBmb3IgbGVhdmVzLgpiYXNlID0geVs6LCAtODotNF0uY29weSgpCmJhc2VbOi1zLnNoYXBlWzFdXSA9ICgwLjUgKiBiYXNlICsgMC41ICogeVs6LCAtMTI6LThdKVs6LXMuc2hhcGVbMV1dCnJlc2lkdWFscyA9IHlbOiwgNDotNF0gLSB5WzosIDotOF0KZm9yIG1ldGhvZCwgdmFyaWFuY2UgaW4gKAogICAgKCJvbHMiLCBucC5vbmVzKHMuc2hhcGVbMF0pKSwKICAgICgid2xzX3N0cnVjdCIsIHMudG9hcnJheSgpLnN1bShheGlzPTEpKSwKICAgICgid2xzX3ZhciIsIHJlc2lkdWFscy52YXIoYXhpcz0xLCBkZG9mPTEpKSwKKToKICAgIHJlc3VsdCA9IHJlY29uY2lsZShzLCBiYXNlLCByZXNpZHVhbHMsIG1ldGhvZCkKICAgIHdlaWdodHMgPSBucC5zcXJ0KHZhcmlhbmNlKVs6LCBOb25lXQogICAgc29sdXRpb24gPSBucC5saW5hbGcubHN0c3Eocy50b2FycmF5KCkgLyB3ZWlnaHRzLCBiYXNlIC8gd2VpZ2h0cywgcmNvbmQ9Tm9uZSlbMF0KICAgIHJlZmVyZW5jZSA9IHMgQCBzb2x1dGlvbgogICAgbnAudGVzdGluZy5hc3NlcnRfYWxsY2xvc2UocmVzdWx0LCByZWZlcmVuY2UsIGF0b2w9MC4xLCBydG9sPTFlLTQpCiAgICBucC50ZXN0aW5nLmFzc2VydF9hbGxjbG9zZShyZXN1bHQsIHMgQCByZXN1bHRbLXMuc2hhcGVbMV06XSwgYXRvbD0xZS04KQogICAgcHJpbnQoIlJFU1VMVCBUb3VyaXNtU21hbGwiLCBtZXRob2QsIHMuc2hhcGUsIGZsb2F0KG5wLm1heChucC5hYnMocmVzdWx0LXJlZmVyZW5jZSkpKSwKICAgICAgICAgICJwcmV2aW91cyBtYXggZXJyb3IiLCBmbG9hdChucC5tYXgobnAuYWJzKGxlZ2FjeShzLGJhc2UsdmFyaWFuY2UpLXJlZmVyZW5jZSkpKSwgZmx1c2g9VHJ1ZSkKCiMgU3RyZXNzIHVuZXF1YWwgd2VpZ2h0cyBpbiBhIGdyb3VwZWQgaGllcmFyY2h5IHdpdGhvdXQgYSBkZW5zZSBub3JtYWwgbWF0cml4LgpybmcgPSBucC5yYW5kb20uZGVmYXVsdF9ybmcoMjIpCm4gPSAxNTAwMApuX3JlZ2lvbiwgbl9wcm9kdWN0ID0gNDAsIDgwCmNvbHVtbnMgPSBucC5hcmFuZ2UobikKcyA9IHNwYXJzZS52c3RhY2soWwogICAgc3BhcnNlLmNzcl9tYXRyaXgobnAub25lcygoMSxuKSkpLAogICAgc3BhcnNlLmNzcl9tYXRyaXgoKG5wLm9uZXMobiksKGNvbHVtbnMgJSBuX3JlZ2lvbiwgY29sdW1ucykpLCBzaGFwZT0obl9yZWdpb24sbikpLAogICAgc3BhcnNlLmNzcl9tYXRyaXgoKG5wLm9uZXMobiksKHJuZy5pbnRlZ2VycyhuX3Byb2R1Y3Qsc2l6ZT1uKSwgY29sdW1ucykpLCBzaGFwZT0obl9wcm9kdWN0LG4pKSwKICAgIHNwYXJzZS5leWUobiksCl0sZm9ybWF0PSJjc3IiKQpyZXNpZHVhbHMgPSBybmcubm9ybWFsKHNpemU9KHMuc2hhcGVbMF0sOCkpICogbnAuZ2VvbXNwYWNlKDAuMDEsMTAwLHMuc2hhcGVbMF0pWzosTm9uZV0KdmFyaWFuY2UgPSByZXNpZHVhbHMudmFyKGF4aXM9MSwgZGRvZj0xKQpiYXNlID0gcm5nLm5vcm1hbChzaXplPShzLnNoYXBlWzBdLDEyKSkKcHJlY2lzaW9uID0gMSAvIHZhcmlhbmNlCnJocyA9IHMuVCBAIChwcmVjaXNpb25bOiwgTm9uZV0gKiBiYXNlKQpmb3IgbmFtZSwgcnVubmVyIGluIFsKICAgICgibGVnYWN5IiwgbGFtYmRhOiBsZWdhY3kocyxiYXNlLHZhcmlhbmNlKSksCiAgICAoInByZWNvbmRpdGlvbmVkIixsYW1iZGE6IHJlY29uY2lsZShzLGJhc2UscmVzaWR1YWxzLCJ3bHNfdmFyIikpCl06CiAgICB0aW1lcz1bXQogICAgZm9yIF8gaW4gcmFuZ2UoMyk6CiAgICAgICAgc3RhcnQ9cGVyZl9jb3VudGVyKCkKICAgICAgICByZXN1bHQ9cnVubmVyKCkKICAgICAgICB0aW1lcy5hcHBlbmQocGVyZl9jb3VudGVyKCktc3RhcnQpCiAgICByZXNpZHVhbCA9IHMuVCBAIChwcmVjaXNpb25bOixOb25lXSAqIChyZXN1bHQtYmFzZSkpCiAgICByZWxfcmVzaWR1YWwgPSBmbG9hdCgobnAubGluYWxnLm5vcm0ocmVzaWR1YWwsYXhpcz0wKSAvIG5wLmxpbmFsZy5ub3JtKHJocyxheGlzPTApKS5tYXgoKSkKICAgIGlmIG5hbWU9PSJwcmVjb25kaXRpb25lZCI6CiAgICAgICAgYXNzZXJ0IHJlbF9yZXNpZHVhbCA8IDJlLTUsIHJlbF9yZXNpZHVhbAogICAgcHJpbnQoIlJFU1VMVCBncm91cGVkIiwgbmFtZSwgInNoYXBlIixzLnNoYXBlLCJob3Jpem9uIixiYXNlLnNoYXBlWzFdLAogICAgICAgICAgIm5vbnplcm9zIixzLm5ueiwibWVkaWFuX3MiLG1lZGlhbih0aW1lcyksInJlbGF0aXZlX25vcm1hbF9yZXNpZHVhbCIscmVsX3Jlc2lkdWFsLGZsdXNoPVRydWUpCgo=
+        | base64 -d > /tmp/bench.py
+
+        python /tmp/bench.py
+
+        '
