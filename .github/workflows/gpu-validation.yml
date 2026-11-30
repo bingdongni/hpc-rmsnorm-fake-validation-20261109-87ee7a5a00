@@ -1,45 +1,47 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate mintrace algorithm
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
-    env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+    name: mintrace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: Nixtla/hierarchicalforecast
+        ref: 4f328558f8a7f4e53b55c0f70cc44ce1c78d714d
+        persist-credentials: false
+    - name: Apply verified change
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo ZGlmZiAtLWdpdCBhL2hpZXJhcmNoaWNhbGZvcmVjYXN0L21ldGhvZHMucHkgYi9oaWVyYXJjaGljYWxmb3JlY2FzdC9tZXRob2RzLnB5CmluZGV4IDUyMmMwNzMuLjBhZDc4ZDUgMTAwNjQ0Ci0tLSBhL2hpZXJhcmNoaWNhbGZvcmVjYXN0L21ldGhvZHMucHkKKysrIGIvaGllcmFyY2hpY2FsZm9yZWNhc3QvbWV0aG9kcy5weQpAQCAtMTczMSwyMyArMTczMSwzNiBAQCBjbGFzcyBNaW5UcmFjZVNwYXJzZShNaW5UcmFjZSk6CiAgICAgICAgICAgICAgICAgZiJtaW5fdHJhY2UgKHtzZWxmLm1ldGhvZH0pIG5lZWRzIGNvdmFyaWFuY2UgbWF0cml4IHRvIGJlIHBvc2l0aXZlIGRlZmluaXRlIChub3QgbmFuKS4iCiAgICAgICAgICAgICApCiAKLSAgICAgICAgTSA9IHNwYXJzZS5zcGRpYWdzKG5wLnJlY2lwcm9jYWwoV19kaWFnKSwgMCwgV19kaWFnLnNpemUsIFdfZGlhZy5zaXplKQotICAgICAgICBSID0gc3BhcnNlLmNzcl9tYXRyaXgoUy5UIEAgTSkKKyAgICAgICAgcHJlY2lzaW9uID0gbnAucmVjaXByb2NhbChXX2RpYWcpCisgICAgICAgIFIgPSBTLlQubXVsdGlwbHkocHJlY2lzaW9uKS50b2NzcigpCisKKyAgICAgICAgIyBTb2x2ZSB0aGUgd2VpZ2h0ZWQgbm9ybWFsIGVxdWF0aW9ucyB3aXRob3V0IGZvcm1pbmcgUy5UIEAgV14tMSBAIFMuCisgICAgICAgICMgSXRzIGRpYWdvbmFsIGlzIGNoZWFwIHRvIGNvbXB1dGUgZnJvbSB0aGUgbm9uemVyb3Mgb2YgUywgZXZlbiB3aGVuCisgICAgICAgICMgdGhlIG5vcm1hbCBtYXRyaXggaXRzZWxmIGlzIGRlbnNlLiBSZXVzZSBib3RoIG9wZXJhdG9ycyBhY3Jvc3MgaG9yaXpvbnMuCisgICAgICAgIEEgPSBzcGFyc2UubGluYWxnLkxpbmVhck9wZXJhdG9yKAorICAgICAgICAgICAgKG5fYm90dG9tLCBuX2JvdHRvbSksIG1hdHZlYz1sYW1iZGEgdjogUiBAIChTIEAgdiksIGR0eXBlPVIuZHR5cGUKKyAgICAgICAgKQorICAgICAgICBkaWFnb25hbCA9IG5wLmFzYXJyYXkoUy5wb3dlcigyKS5UIEAgcHJlY2lzaW9uKS5yYXZlbCgpCisgICAgICAgIGlmIG5wLmFueShkaWFnb25hbCA8PSAwKToKKyAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoIlRoZSBzdW1taW5nIG1hdHJpeCBoYXMgYW4gZW1wdHkgYm90dG9tLWxldmVsIGNvbHVtbi4iKQorICAgICAgICBpbnZfZGlhZ29uYWwgPSBucC5yZWNpcHJvY2FsKGRpYWdvbmFsKQorICAgICAgICBwcmVjb25kaXRpb25lciA9IHNwYXJzZS5saW5hbGcuTGluZWFyT3BlcmF0b3IoCisgICAgICAgICAgICBBLnNoYXBlLCBtYXR2ZWM9bGFtYmRhIHY6IGludl9kaWFnb25hbCAqIHYucmF2ZWwoKSwgZHR5cGU9Ui5kdHlwZQorICAgICAgICApCiAKLSAgICAgICAgIyBUaGUgaW1wbGVtZW50YXRpb24gb2YgUCBhY3Rpbmcgb24gYSB2ZWN0b3I6CiAgICAgICAgIGRlZiBnZXRfUF9hY3Rpb24oeSk6CiAgICAgICAgICAgICBiID0gUiBAIHkKLQotICAgICAgICAgICAgQSA9IHNwYXJzZS5saW5hbGcuTGluZWFyT3BlcmF0b3IoCi0gICAgICAgICAgICAgICAgKGIuc2l6ZSwgYi5zaXplKSwgbWF0dmVjPWxhbWJkYSB2OiBSIEAgKFMgQCB2KQorICAgICAgICAgICAgeF90aWxkZSwgaW5mbyA9IHNwYXJzZS5saW5hbGcuY2coCisgICAgICAgICAgICAgICAgQSwgYi5yYXZlbCgpLCBNPXByZWNvbmRpdGlvbmVyLCBydG9sPTFlLTgsIGF0b2w9MC4wCiAgICAgICAgICAgICApCi0KLSAgICAgICAgICAgIHhfdGlsZGUsIGV4aXRfY29kZSA9IHNwYXJzZS5saW5hbGcuYmljZ3N0YWIoQSwgYiwgYXRvbD0xZS01KQotCisgICAgICAgICAgICBpZiBpbmZvICE9IDA6CisgICAgICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKAorICAgICAgICAgICAgICAgICAgICBmIk1pblRyYWNlU3BhcnNlICh7c2VsZi5tZXRob2R9KSBkaWQgbm90IGNvbnZlcmdlIChDRyBpbmZvPXtpbmZvfSkuIgorICAgICAgICAgICAgICAgICkKICAgICAgICAgICAgIHJldHVybiB4X3RpbGRlCiAKICAgICAgICAgUCA9IHNwYXJzZS5saW5hbGcuTGluZWFyT3BlcmF0b3IoCi0gICAgICAgICAgICAoUy5zaGFwZVsxXSwgeV9oYXQuc2hhcGVbMF0pLCBtYXR2ZWM9Z2V0X1BfYWN0aW9uCisgICAgICAgICAgICAobl9ib3R0b20sIHlfaGF0LnNoYXBlWzBdKSwgbWF0dmVjPWdldF9QX2FjdGlvbiwgZHR5cGU9Ui5kdHlwZQogICAgICAgICApCiAgICAgICAgIFcgPSBzcGFyc2Uuc3BkaWFncyhXX2RpYWcsIDAsIFdfZGlhZy5zaXplLCBXX2RpYWcuc2l6ZSkKIApkaWZmIC0tZ2l0IGEvdGVzdHMvdGVzdF9taW50cmFjZV9zcGFyc2UucHkgYi90ZXN0cy90ZXN0X21pbnRyYWNlX3NwYXJzZS5weQpuZXcgZmlsZSBtb2RlIDEwMDY0NAppbmRleCAwMDAwMDAwLi45OGZkNGJkCi0tLSAvZGV2L251bGwKKysrIGIvdGVzdHMvdGVzdF9taW50cmFjZV9zcGFyc2UucHkKQEAgLTAsMCArMSw0MyBAQAoraW1wb3J0IG51bXB5IGFzIG5wCitpbXBvcnQgcHl0ZXN0Citmcm9tIHNjaXB5IGltcG9ydCBzcGFyc2UKKworZnJvbSBoaWVyYXJjaGljYWxmb3JlY2FzdC5tZXRob2RzIGltcG9ydCBNaW5UcmFjZVNwYXJzZQorCisKK0BweXRlc3QubWFyay5wYXJhbWV0cml6ZSgibWV0aG9kIiwgWyJvbHMiLCAid2xzX3N0cnVjdCIsICJ3bHNfdmFyIl0pCitkZWYgdGVzdF9taW50cmFjZV9zcGFyc2VfbWF0Y2hlc193ZWlnaHRlZF9sZWFzdF9zcXVhcmVzX2F0X3NtYWxsX3NjYWxlcyhtZXRob2QpOgorICAgICMgUmVnaW9uIGFuZCBwcm9kdWN0IGFnZ3JlZ2F0ZXMgZm9ybSBhIGdyb3VwZWQgKG5vbi10cmVlKSBoaWVyYXJjaHkuCisgICAgc3VtbWluZyA9IG5wLmNvbmNhdGVuYXRlKAorICAgICAgICBbCisgICAgICAgICAgICBucC5vbmVzKCgxLCA0KSksCisgICAgICAgICAgICBbWzEsIDEsIDAsIDBdLCBbMCwgMCwgMSwgMV0sIFsxLCAwLCAxLCAwXSwgWzAsIDEsIDAsIDFdXSwKKyAgICAgICAgICAgIG5wLmV5ZSg0KSwKKyAgICAgICAgXQorICAgICkKKyAgICBybmcgPSBucC5yYW5kb20uZGVmYXVsdF9ybmcoNDIpCisgICAgeV9oYXQgPSBybmcubm9ybWFsKHNpemU9KDksIDMpKSAqIFsxZS05LCAxLjAsIDAuMF0KKyAgICBpbnNhbXBsZSA9IHJuZy5ub3JtYWwoc2l6ZT0oOSwgMTIpKSAqIG5wLmdlb21zcGFjZSgwLjAxLCAxMCwgOSlbOiwgTm9uZV0KKyAgICB6ZXJvcyA9IG5wLnplcm9zX2xpa2UoaW5zYW1wbGUpCisgICAgdmFyaWFuY2UgPSB7CisgICAgICAgICJvbHMiOiBucC5vbmVzKDkpLAorICAgICAgICAid2xzX3N0cnVjdCI6IHN1bW1pbmcuc3VtKGF4aXM9MSksCisgICAgICAgICJ3bHNfdmFyIjogaW5zYW1wbGUudmFyKGF4aXM9MSwgZGRvZj0xKSwKKyAgICB9W21ldGhvZF0KKyAgICB3ZWlnaHRzID0gbnAuc3FydCh2YXJpYW5jZSlbOiwgTm9uZV0KKyAgICBib3R0b20gPSBucC5saW5hbGcubHN0c3Eoc3VtbWluZyAvIHdlaWdodHMsIHlfaGF0IC8gd2VpZ2h0cywgcmNvbmQ9Tm9uZSlbMF0KKyAgICByZWNvbmNpbGVyID0gTWluVHJhY2VTcGFyc2UobWV0aG9kKQorICAgIHJlc3VsdCA9IHJlY29uY2lsZXIuZml0X3ByZWRpY3QoCisgICAgICAgIHNwYXJzZS5jc3JfbWF0cml4KHN1bW1pbmcpLCB5X2hhdCwgeV9pbnNhbXBsZT1pbnNhbXBsZSwgeV9oYXRfaW5zYW1wbGU9emVyb3MKKyAgICApWyJtZWFuIl0KKyAgICBucC50ZXN0aW5nLmFzc2VydF9hbGxjbG9zZShyZXN1bHRbOiwgMF0sIChzdW1taW5nIEAgYm90dG9tKVs6LCAwXSwgYXRvbD0xZS0xNykKKyAgICBucC50ZXN0aW5nLmFzc2VydF9hbGxjbG9zZShyZXN1bHRbOiwgMTpdLCAoc3VtbWluZyBAIGJvdHRvbSlbOiwgMTpdLCBhdG9sPTFlLTgpCisKKworZGVmIHRlc3RfbWludHJhY2Vfc3BhcnNlX3JlcG9ydHNfZmFpbGVkX3NvbHZlcyhtb25rZXlwYXRjaCk6CisgICAgZGVmIGRpZF9ub3RfY29udmVyZ2Uob3BlcmF0b3IsIHJocywgKiprd2FyZ3MpOgorICAgICAgICByZXR1cm4gbnAuemVyb3NfbGlrZShyaHMpLCA1CisKKyAgICBtb25rZXlwYXRjaC5zZXRhdHRyKHNwYXJzZS5saW5hbGcsICJjZyIsIGRpZF9ub3RfY29udmVyZ2UpCisgICAgd2l0aCBweXRlc3QucmFpc2VzKFJ1bnRpbWVFcnJvciwgbWF0Y2g9Ik1pblRyYWNlU3BhcnNlLipkaWQgbm90IGNvbnZlcmdlIik6CisgICAgICAgIE1pblRyYWNlU3BhcnNlKCJvbHMiKS5maXRfcHJlZGljdChzcGFyc2UuZXllKDIsIGZvcm1hdD0iY3NyIiksIG5wLm9uZXMoKDIsIDEpKSkK
+        | base64 -d | git apply -
+
+        git diff --check'
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Run tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        export CMAKE_BUILD_PARALLEL_LEVEL=2
+
+        git submodule update --init --depth 1 external_libs/eigen
+
+        python -m pip install -e . pytest pytest-cov datasetsforecast "polars<=1.32.0"
+        ruff
+
+        ruff check --no-fix hierarchicalforecast/methods.py tests/test_mintrace_sparse.py
+
+        ruff format --check tests/test_mintrace_sparse.py
+
+        python -m pytest -q -o addopts='''' tests/test_mintrace_sparse.py tests/test_methods.py
+        tests/test_core.py
+
+
+        '
