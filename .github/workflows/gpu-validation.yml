@@ -1,45 +1,88 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate loro-toolpath algorithm
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
-  test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+  wasm:
+    name: loro-wasm-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: loro-dev/loro
+        ref: 04bf58b2223868598c2fb90d92d8663326e298ec
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo ZGlmZiAtLWdpdCBhLy5jaGFuZ2VzZXQvbWFwLWxhc3QtZWRpdC5tZCBiLy5jaGFuZ2VzZXQvbWFwLWxhc3QtZWRpdC5tZApuZXcgZmlsZSBtb2RlIDEwMDY0NAppbmRleCAwMDAwMDAwLi42ZDgwNzQxCi0tLSAvZGV2L251bGwKKysrIGIvLmNoYW5nZXNldC9tYXAtbGFzdC1lZGl0Lm1kCkBAIC0wLDAgKzEsNiBAQAorLS0tCisibG9yby1jcmR0IjogbWlub3IKKyJsb3JvLmpzIjogbWlub3IKKy0tLQorCitBZGQgYExvcm9NYXAuZ2V0TGFzdEVkaXRJZChrZXkpYCB0byBsb29rIHVwIHRoZSBwZWVyIGFuZCBMYW1wb3J0IHRpbWVzdGFtcCBvZiB0aGUgd2lubmluZyB3cml0ZSBpbiB0aGUgY3VycmVudCBkb2N1bWVudCB2ZXJzaW9uLgpkaWZmIC0tZ2l0IGEvY3JhdGVzL2xvcm8taW50ZXJuYWwvc3JjL2hhbmRsZXIucnMgYi9jcmF0ZXMvbG9yby1pbnRlcm5hbC9zcmMvaGFuZGxlci5ycwppbmRleCBlNDI2NDc4Li4wZWJlNDlkIDEwMDY0NAotLS0gYS9jcmF0ZXMvbG9yby1pbnRlcm5hbC9zcmMvaGFuZGxlci5ycworKysgYi9jcmF0ZXMvbG9yby1pbnRlcm5hbC9zcmMvaGFuZGxlci5ycwpAQCAtNDEwOSw4ICs0MTA5LDEyIEBAIGltcGwgTWFwSGFuZGxlciB7CiAgICAgfQogCiAgICAgcHViIGZuIGdldF9sYXN0X2VkaXRvcigmc2VsZiwga2V5OiAmc3RyKSAtPiBPcHRpb248UGVlcklEPiB7CisgICAgICAgIHNlbGYuZ2V0X2xhc3RfZWRpdF9pZChrZXkpLm1hcCh8aWR8IGlkLnBlZXIpCisgICAgfQorCisgICAgcHViIGZuIGdldF9sYXN0X2VkaXRfaWQoJnNlbGYsIGtleTogJnN0cikgLT4gT3B0aW9uPElkTHA+IHsKICAgICAgICAgc2VsZi5pbm5lci53aXRoX2F0dGFjaGVkX3N0YXRlKE5vbmUsIHxzdGF0ZXwgewotICAgICAgICAgICAgc3RhdGUuYXNfbWFwX3N0YXRlKCkudW53cmFwKCkuZ2V0X2xhc3RfZWRpdF9wZWVyKGtleSkKKyAgICAgICAgICAgIHN0YXRlLmFzX21hcF9zdGF0ZSgpLnVud3JhcCgpLmdldF9sYXN0X2VkaXRfaWQoa2V5KQogICAgICAgICB9KQogICAgIH0KIH0KZGlmZiAtLWdpdCBhL2NyYXRlcy9sb3JvLWludGVybmFsL3NyYy9zdGF0ZS9tYXBfc3RhdGUucnMgYi9jcmF0ZXMvbG9yby1pbnRlcm5hbC9zcmMvc3RhdGUvbWFwX3N0YXRlLnJzCmluZGV4IDVjNTJhMzYuLjY2YWY0YmMgMTAwNjQ0Ci0tLSBhL2NyYXRlcy9sb3JvLWludGVybmFsL3NyYy9zdGF0ZS9tYXBfc3RhdGUucnMKKysrIGIvY3JhdGVzL2xvcm8taW50ZXJuYWwvc3JjL3N0YXRlL21hcF9zdGF0ZS5ycwpAQCAtMSw2ICsxLDYgQEAKIHVzZSBzdGQ6OnN5bmM6OntBcmMsIFdlYWt9OwogCi11c2UgbG9yb19jb21tb246OntDb250YWluZXJJRCwgRnhIYXNoTWFwLCBJZExwLCBMb3JvUmVzdWx0LCBPcmRlcmVkTWFwLCBPcmRlcmVkTWFwSXRlciwgUGVlcklEfTsKK3VzZSBsb3JvX2NvbW1vbjo6e0NvbnRhaW5lcklELCBGeEhhc2hNYXAsIElkTHAsIExvcm9SZXN1bHQsIE9yZGVyZWRNYXAsIE9yZGVyZWRNYXBJdGVyfTsKIHVzZSBzbWFsbHZlYzo6U21hbGxWZWM7CiAKIHVzZSBjcmF0ZTo6ewpAQCAtNTU4LDggKzU1OCw4IEBAIGltcGwgTWFwU3RhdGUgewogICAgIH0KIAogICAgICNbaW5saW5lXQotICAgIHB1YiBmbiBnZXRfbGFzdF9lZGl0X3BlZXIoJnNlbGYsIGtleTogJnN0cikgLT4gT3B0aW9uPFBlZXJJRD4gewotICAgICAgICBzZWxmLm1hcC5nZXRfc3RyKGtleSkubWFwKHx2fCB2LnBlZXIpCisgICAgcHViIGZuIGdldF9sYXN0X2VkaXRfaWQoJnNlbGYsIGtleTogJnN0cikgLT4gT3B0aW9uPElkTHA+IHsKKyAgICAgICAgc2VsZi5tYXAuZ2V0X3N0cihrZXkpLm1hcCh8dnwgSWRMcDo6bmV3KHYucGVlciwgdi5sYW1wKSkKICAgICB9CiB9CiAKZGlmZiAtLWdpdCBhL2NyYXRlcy9sb3JvLXdhc20vc3JjL2xpYi5ycyBiL2NyYXRlcy9sb3JvLXdhc20vc3JjL2xpYi5ycwppbmRleCA1MzIwM2I5Li45M2MxYjI4IDEwMDY0NAotLS0gYS9jcmF0ZXMvbG9yby13YXNtL3NyYy9saWIucnMKKysrIGIvY3JhdGVzL2xvcm8td2FzbS9zcmMvbGliLnJzCkBAIC01NjgsNiArNTY4LDcgQEAgd2FzbV90c190eXBlcyEgewogICAgIC8vLyB2YWx1ZSBpcyBwYXNzZWQgYmFjayBpbnRvIGBnZXRJbmRleE9mRWxlbUlkYC4KICAgICBwdWIgdHlwZSBKc0lkTHAgPSAiRWxlbUlkIjsKICAgICBwdWIgdHlwZSBKc0lkTHBzID0gIkVsZW1JZFtdIjsKKyAgICBwdWIgdHlwZSBKc01hcEVkaXRJZCA9ICJ7IHBlZXI6IFBlZXJJRCwgbGFtcG9ydDogbnVtYmVyIH0iOwogICAgIHB1YiB0eXBlIEpzUmFuZ2UgPSAieyBzdGFydDogbnVtYmVyLCBlbmQ6IG51bWJlciB9IjsKICAgICBwdWIgdHlwZSBKc1RyZWVJRCA9ICJUcmVlSUQiOwogICAgIHB1YiB0eXBlIEpzUGFyZW50VHJlZUlEID0gIlRyZWVJRCB8IHVuZGVmaW5lZCI7CkBAIC0yOTAyLDYgKzI5MDMsMTEgQEAgZGVsZWdhdGVfd2FzbSEoTG9yb01hcCB7CiAgICAgLy8vIEdldCB0aGUgcGVlciBpZCBvZiB0aGUgbGFzdCBlZGl0b3Igb24gdGhlIGdpdmVuIGVudHJ5CiAgICAgZm4gZ2V0TGFzdEVkaXRvcigmc2VsZiwga2V5OiAmc3RyKSAtPiBPcHRpb248SnNTdHJQZWVySUQ+ID0+CiAgICAgICAgIHNlbGYuaGFuZGxlci5nZXRfbGFzdF9lZGl0b3Ioa2V5KS5tYXAocGVlcl9pZF90b19qcyk7CisKKyAgICAvLy8gR2V0IHRoZSB3aW5uaW5nIHdyaXRlLCBpbmNsdWRpbmcgYSByZXRhaW5lZCBkZWxldGlvbi4gSXRzIHBlZXIgYW5kCisgICAgLy8vIExhbXBvcnQgdGltZXN0YW1wIGNhbiBiZSBwYXNzZWQgdG8gYGRvYy5nZXRDaGFuZ2VBdExhbXBvcnRgLgorICAgIGZuIGdldExhc3RFZGl0SWQoJnNlbGYsIGtleTogJnN0cikgLT4gSnNSZXN1bHQ8T3B0aW9uPEpzTWFwRWRpdElkPj4gPT4KKyAgICAgICAgc2VsZi5oYW5kbGVyLmdldF9sYXN0X2VkaXRfaWQoa2V5KS5tYXAofGlkfCBpZGxwX3RvX2pzKCZpZCkubWFwKEpzTWFwRWRpdElkOjpmcm9tKSkudHJhbnNwb3NlKCk7CiB9KTsKIAogaW1wbCBMb3JvTWFwIHsKZGlmZiAtLWdpdCBhL2NyYXRlcy9sb3JvLXdhc20vdGVzdHMvYmFzaWMudGVzdC50cyBiL2NyYXRlcy9sb3JvLXdhc20vdGVzdHMvYmFzaWMudGVzdC50cwppbmRleCAxYTNlOTVhLi4wMDUxOWZjIDEwMDY0NAotLS0gYS9jcmF0ZXMvbG9yby13YXNtL3Rlc3RzL2Jhc2ljLnRlc3QudHMKKysrIGIvY3JhdGVzL2xvcm8td2FzbS90ZXN0cy9iYXNpYy50ZXN0LnRzCkBAIC0zNTQsNiArMzU0LDM1IEBAIGl0KCJoYW5kbGVycyBzaG91bGQgc3RpbGwgYmUgdXNhYmxlIGFmdGVyIGRvYyBpcyBkcm9wcGVkIiwgKCkgPT4gewogICBleHBlY3QobWFwLnRvSlNPTigpKS50b1N0cmljdEVxdWFsKHsgazogOCB9KTsKIH0pOwogCitpdCgiZmluZHMgdGhlIGNoYW5nZSB0aGF0IGxhc3Qgd3JvdGUgYSBtYXAga2V5IGF0IHRoZSBjaGVja2VkLW91dCB2ZXJzaW9uIiwgKCkgPT4geworICBjb25zdCBkb2MgPSBuZXcgTG9yb0RvYygpOworICBkb2Muc2V0UGVlcklkKDcpOworICBjb25zdCBtYXAgPSBkb2MuZ2V0TWFwKCJzZXR0aW5ncyIpOworICBleHBlY3QobWFwLmdldExhc3RFZGl0SWQoInRoZW1lIikpLnRvQmVVbmRlZmluZWQoKTsKKyAgY29uc3QgZGV0YWNoZWQgPSBuZXcgTG9yb01hcCgpOworICBkZXRhY2hlZC5zZXQoInRoZW1lIiwgImxpZ2h0Iik7CisgIGV4cGVjdChkZXRhY2hlZC5nZXRMYXN0RWRpdElkKCJ0aGVtZSIpKS50b0JlVW5kZWZpbmVkKCk7CisKKyAgbWFwLnNldCgidGhlbWUiLCAibGlnaHQiKTsKKyAgZG9jLmNvbW1pdCh7IG1lc3NhZ2U6ICJpbml0aWFsIHRoZW1lIiB9KTsKKyAgY29uc3QgZmlyc3QgPSBkb2MuZnJvbnRpZXJzKCk7CisgIG1hcC5zZXQoIm90aGVyIiwgMSk7CisgIG1hcC5zZXQoInRoZW1lIiwgImRhcmsiKTsKKyAgZG9jLmNvbW1pdCh7IG1lc3NhZ2U6ICJkYXJrIG1vZGUiIH0pOworCisgIGNvbnN0IHJlcGxpY2EgPSBuZXcgTG9yb0RvYygpOworICByZXBsaWNhLmltcG9ydChkb2MuZXhwb3J0KHsgbW9kZTogInNuYXBzaG90IiB9KSk7CisgIGNvbnN0IHNldHRpbmdzID0gcmVwbGljYS5nZXRNYXAoInNldHRpbmdzIik7CisgIGNvbnN0IGlkID0gc2V0dGluZ3MuZ2V0TGFzdEVkaXRJZCgidGhlbWUiKSE7CisgIGV4cGVjdChpZCkudG9FcXVhbCh7IHBlZXI6ICI3IiwgbGFtcG9ydDogMiB9KTsKKyAgZXhwZWN0KHJlcGxpY2EuZ2V0Q2hhbmdlQXRMYW1wb3J0KGlkLnBlZXIsIGlkLmxhbXBvcnQpPy5tZXNzYWdlKS50b0JlKCJkYXJrIG1vZGUiKTsKKyAgcmVwbGljYS5jaGVja291dChmaXJzdCk7CisgIGV4cGVjdChzZXR0aW5ncy5nZXRMYXN0RWRpdElkKCJ0aGVtZSIpKS50b0VxdWFsKHsgcGVlcjogIjciLCBsYW1wb3J0OiAwIH0pOworCisgIG1hcC5kZWxldGUoInRoZW1lIik7CisgIGV4cGVjdChtYXAuZ2V0TGFzdEVkaXRJZCgidGhlbWUiKSkudG9FcXVhbCh7IHBlZXI6ICI3IiwgbGFtcG9ydDogMyB9KTsKK30pOworCiBpdCgiZ2V0IGNoYW5nZSB3aXRoIGdpdmVuIGxhbXBvcnQiLCAoKSA9PiB7CiAgIGNvbnN0IFtkb2MxLCBkb2MyXSA9IG1ha2VQZWVyRG9jcygyKTsKICAgZG9jMS5nZXRUZXh0KCJ0ZXh0IikuaW5zZXJ0KDAsICIwMTIzNCIpOwpkaWZmIC0tZ2l0IGEvY3JhdGVzL2xvcm8vc3JjL2xpYi5ycyBiL2NyYXRlcy9sb3JvL3NyYy9saWIucnMKaW5kZXggODAyM2RhYS4uMzY5NDhlMCAxMDA2NDQKLS0tIGEvY3JhdGVzL2xvcm8vc3JjL2xpYi5ycworKysgYi9jcmF0ZXMvbG9yby9zcmMvbGliLnJzCkBAIC0yMTgzLDYgKzIxODMsMTEgQEAgaW1wbCBMb3JvTWFwIHsKICAgICAgICAgcHViIGZuIHZhbHVlcygmc2VsZikgLT4gaW1wbCBJdGVyYXRvcjxJdGVtID0gVmFsdWVPckNvbnRhaW5lcj4gKyAnXyA9PiBzZWxmLmhhbmRsZXIudmFsdWVzKCkubWFwKFZhbHVlT3JDb250YWluZXI6OmZyb20pOwogICAgICAgICAvLy8gR2V0IHRoZSBwZWVyIGlkIG9mIHRoZSBsYXN0IGVkaXRvciBvbiB0aGUgZ2l2ZW4gZW50cnkKICAgICAgICAgcHViIGZuIGdldF9sYXN0X2VkaXRvcigmc2VsZiwga2V5OiAmc3RyKSAtPiBPcHRpb248UGVlcklEPjsKKworICAgICAgICAvLy8gUmV0dXJucyB0aGUgcGVlciBhbmQgTGFtcG9ydCB0aW1lc3RhbXAgb2YgdGhlIHdpbm5pbmcgd3JpdGUuCisgICAgICAgIC8vLyBSZXRhaW5lZCBkZWxldGlvbnMgY291bnQgYXMgd3JpdGVzLiBBIGRldGFjaGVkIG1hcCBvciBhIGtleSB3aXRoCisgICAgICAgIC8vLyBubyByZXRhaW5lZCB3cml0ZSByZXR1cm5zIGBOb25lYC4KKyAgICAgICAgcHViIGZuIGdldF9sYXN0X2VkaXRfaWQoJnNlbGYsIGtleTogJnN0cikgLT4gT3B0aW9uPElkTHA+OwogICAgIH0KIAogICAgIGltcGxfZW5zdXJlX21lcmdlYWJsZSEgewpkaWZmIC0tZ2l0IGEvY3JhdGVzL2xvcm8vdGVzdHMvc2hhbGxvd19jaGVja291dF9lcXVhbF92YWx1ZS5ycyBiL2NyYXRlcy9sb3JvL3Rlc3RzL3NoYWxsb3dfY2hlY2tvdXRfZXF1YWxfdmFsdWUucnMKaW5kZXggY2E4YmE4ZS4uMDkyZjZmYyAxMDA2NDQKLS0tIGEvY3JhdGVzL2xvcm8vdGVzdHMvc2hhbGxvd19jaGVja291dF9lcXVhbF92YWx1ZS5ycworKysgYi9jcmF0ZXMvbG9yby90ZXN0cy9zaGFsbG93X2NoZWNrb3V0X2VxdWFsX3ZhbHVlLnJzCkBAIC0yODUsNiArMjg1LDExIEBAIGZuIGNoZWNrb3V0X3JlcG9ydHNfcm9vdF90aW1lX3dpbm5lcl9vZl9lcXVhbF92YWx1ZSgpIHsKICAgICAgICAgXSB7CiAgICAgICAgICAgICByZXBsaWNhLmNoZWNrb3V0KCZyb290KS51bndyYXAoKTsKICAgICAgICAgICAgIGxldCBjdHggPSBmb3JtYXQhKCJwYWQ9e3BhZH0ge25hbWV9Iik7CisgICAgICAgICAgICBhc3NlcnRfZXEhKAorICAgICAgICAgICAgICAgIHJlcGxpY2EuZ2V0X21hcCgibWFwIikuZ2V0X2xhc3RfZWRpdF9pZCgieCIpLAorICAgICAgICAgICAgICAgIFNvbWUobG9ybzo6SWRMcDo6bmV3KDEsIDApKSwKKyAgICAgICAgICAgICAgICAie2N0eH0iCisgICAgICAgICAgICApOwogICAgICAgICAgICAgYXNzZXJ0X2VxISgKICAgICAgICAgICAgICAgICByZXBsaWNhLmdldF9tYXAoIm1hcCIpLmdldF9sYXN0X2VkaXRvcigieCIpLAogICAgICAgICAgICAgICAgIFNvbWUoMSksCmRpZmYgLS1naXQgYS9sb3JvLWpzL3NyYy9ydW50aW1lL2NvbnRhaW5lcnMudHMgYi9sb3JvLWpzL3NyYy9ydW50aW1lL2NvbnRhaW5lcnMudHMKaW5kZXggNWUzM2YzOS4uY2QxYzYyNCAxMDA2NDQKLS0tIGEvbG9yby1qcy9zcmMvcnVudGltZS9jb250YWluZXJzLnRzCisrKyBiL2xvcm8tanMvc3JjL3J1bnRpbWUvY29udGFpbmVycy50cwpAQCAtMjk1LDYgKzI5NSwxNCBAQCBleHBvcnQgY2xhc3MgTG9yb01hcDwKICAgICByZXR1cm4gdGhpcy5fZW50cmllcy5nZXQoa2V5KT8ud3JpdGVyLnBlZXIudG9TdHJpbmcoKTsKICAgfQogCisgIC8qKiBUaGUgd2lubmluZyB3cml0ZSBhdCB0aGlzIHZlcnNpb24sIGluY2x1ZGluZyBhIHJldGFpbmVkIGRlbGV0aW9uLiAqLworICBnZXRMYXN0RWRpdElkKGtleTogc3RyaW5nKTogeyBwZWVyOiBzdHJpbmc7IGxhbXBvcnQ6IG51bWJlciB9IHwgdW5kZWZpbmVkIHsKKyAgICBpZiAodGhpcy5fZG9jID09PSB1bmRlZmluZWQpIHJldHVybiB1bmRlZmluZWQ7CisgICAgdGhpcy5fZW5zdXJlSHlkcmF0ZWQoKTsKKyAgICBjb25zdCB3cml0ZXIgPSB0aGlzLl9lbnRyaWVzLmdldChrZXkpPy53cml0ZXI7CisgICAgcmV0dXJuIHdyaXRlciAmJiB7IHBlZXI6IHdyaXRlci5wZWVyLnRvU3RyaW5nKCksIGxhbXBvcnQ6IHdyaXRlci5sYW1wb3J0IH07CisgIH0KKwogICB0b0pTT04oKTogUmVjb3JkPHN0cmluZywgdW5rbm93bj4gewogICAgIHJldHVybiBPYmplY3QuZnJvbUVudHJpZXMoCiAgICAgICB0aGlzLmtleXMoKS5tYXAoKGtleSkgPT4gW2tleSwgcnVudGltZVZhbHVlVG9Kc29uKHRoaXMuX2VudHJpZXMuZ2V0KGtleSkhLnZhbHVlISldKSwKZGlmZiAtLWdpdCBhL2xvcm8tanMvdGVzdHMvc2hhbGxvdy1yb290LW1hcC13aW5uZXIudGVzdC50cyBiL2xvcm8tanMvdGVzdHMvc2hhbGxvdy1yb290LW1hcC13aW5uZXIudGVzdC50cwppbmRleCA5MzQwZjY0Li5iZThkNzI3IDEwMDY0NAotLS0gYS9sb3JvLWpzL3Rlc3RzL3NoYWxsb3ctcm9vdC1tYXAtd2lubmVyLnRlc3QudHMKKysrIGIvbG9yby1qcy90ZXN0cy9zaGFsbG93LXJvb3QtbWFwLXdpbm5lci50ZXN0LnRzCkBAIC0xNTYsOCArMTU2LDEwIEBAIGRlc2NyaWJlKCJzaGFsbG93IGNoZWNrb3V0IG9mIGEgdmFsdWUgcmV3cml0dGVuIGFmdGVyIHRoZSByb290IiwgKCkgPT4gewogICAgICAgc2hhbGxvdy5jaGVja291dChyb290KTsKICAgICAgIGV4cGVjdChzaGFsbG93LnRvSlNPTigpKS50b0VxdWFsKHsgbWFwOiB7IGE6IDEsIHo6IDAgfSB9KTsKICAgICAgIGV4cGVjdChzaGFsbG93LmdldE1hcCgibWFwIikuZ2V0TGFzdEVkaXRvcigiYSIpKS50b0JlKCIxIik7CisgICAgICBleHBlY3Qoc2hhbGxvdy5nZXRNYXAoIm1hcCIpLmdldExhc3RFZGl0SWQoImEiKSkudG9FcXVhbCh7IHBlZXI6ICIxIiwgbGFtcG9ydDogMCB9KTsKICAgICAgIHNoYWxsb3cuY2hlY2tvdXQobGF0ZXN0KTsKICAgICAgIGV4cGVjdChzaGFsbG93LnRvSlNPTigpKS50b0VxdWFsKHsgbWFwOiB7IGE6IDIsIHo6IDAgfSB9KTsKKyAgICAgIGV4cGVjdChzaGFsbG93LmdldE1hcCgibWFwIikuZ2V0TGFzdEVkaXRJZCgiYSIpKS50b0VxdWFsKHsgcGVlcjogIjEiLCBsYW1wb3J0OiAyIH0pOwogICAgIH0KICAgfSk7CiAK
+        | base64 -d | git apply -
+
+        git diff --check'
+    - uses: pnpm/action-setup@v4
+      with:
+        version: '10'
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 22.x
+    - uses: oven-sh/setup-bun@v1
+      with:
+        bun-version: 1.3.0
+    - uses: denoland/setup-deno@v2
+      with:
+        deno-version: v2.x
+    - uses: jetli/wasm-pack-action@v0.4.0
+      with:
+        version: latest
+    - run: 'rustup toolchain install 1.85.0 --profile minimal
+
+        rustup target add wasm32-unknown-unknown'
+    - uses: jetli/wasm-bindgen-action@v0.2.0
+      with:
+        version: 0.2.100
+    - run: 'set -euo pipefail
+
+        cd "$RUNNER_TEMP"
+
+        asset=binaryen-version_119-x86_64-linux.tar.gz
+
+        base=https://github.com/WebAssembly/binaryen/releases/download/version_119
+
+        curl -fsSL --retry 3 -o "$asset" "$base/$asset"
+
+        curl -fsSL --retry 3 -o "$asset.sha256" "$base/$asset.sha256"
+
+        expected=$(awk ''NR==1 {print $1}'' "$asset.sha256")
+
+        printf ''%s  %s
+
+        '' "$expected" "$asset" | sha256sum -c -
+
+        mkdir -p "$RUNNER_TEMP/loro-binaryen"
+
+        tar -xzf "$asset" -C "$RUNNER_TEMP/loro-binaryen"
+
+        exe=$(find "$RUNNER_TEMP/loro-binaryen" -type f -name wasm-opt -print -quit)
+
+        test -n "$exe"
+
+        "$exe" --version
+
+        dirname "$exe" >> "$GITHUB_PATH"
+
+        '
+    - name: Run regression tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        pnpm release-wasm'
