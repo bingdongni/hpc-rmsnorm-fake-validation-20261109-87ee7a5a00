@@ -1,45 +1,167 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate late2340 algorithm
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
-  test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+  olmo:
+    name: olmo956
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bingdongni/Olmo-core
+        ref: 3ad410ec2828393178d7a8830f350ae2d352c07c
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.11'
+    - name: Merge current main before applying the changelog entry
+      shell: bash
+      run: 'set -euo pipefail
+
+        git fetch --depth=12 --no-tags https://github.com/allenai/Olmo-core.git 2510b6347c09f4ee93790427deb6aeadf22566c8
+
+        test "$(git merge-base HEAD FETCH_HEAD)" = 704625ad94a7c8bc93f9bea7a0b865b9a0c3d44e
+
+        git -c user.name=CI -c user.email=ci@example.org merge --no-ff --no-commit
+        FETCH_HEAD
+
+        git diff --name-only FETCH_HEAD
+
+        '
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo ZGlmZiAtLWdpdCBhL0NIQU5HRUxPRy5tZCBiL0NIQU5HRUxPRy5tZAppbmRleCAyM2M0MjMzLi5mOTM2MTJlIDEwMDY0NAotLS0gYS9DSEFOR0VMT0cubWQKKysrIGIvQ0hBTkdFTE9HLm1kCkBAIC0zNSw2ICszNSw3IEBAIGFuZCB0aGlzIHByb2plY3QgYWRoZXJlcyB0byBbU2VtYW50aWMgVmVyc2lvbmluZ10oaHR0cHM6Ly9zZW12ZXIub3JnL3NwZWMvdjIuMC4wCiAjIyMgRml4ZWQKIAogLSBUaGUgZXh0cmEgdG9rZW4gcm93cyBvZiBgU3BsaXRWb2NhYkVtYmVkZGluZ2AgKGBUcmFuc2Zvcm1lckNvbmZpZy5uX2V4dHJhX3ZvY2FiID4gMGApIGFyZSBub3cgaW5pdGlhbGl6ZWQgYnkgdGhlIG1vZGVsJ3MgaW5pdCBtZXRob2QgbGlrZSB0aGUgYmFzZSByb3dzLCBpbnN0ZWFkIG9mIGFsd2F5cyB3aXRoIGBpbml0X3N0ZGAsIHNvIHRoZXkgc3RhcnQgYXQgdGhlIHNhbWUgc2NhbGUgdW5kZXIgYG5hbm9jaGF0YCwgYGxsYW1hYCwgYGxsYW1hX2RlcHRoYCwgYGZhbl9pbmAgYW5kIGBub3JtYWxpemVkYCBpbml0LiBUaGUgYG5vcm1hbGAgaW5pdCBpcyB1bmNoYW5nZWQuIG11UCBhbmQgQ29tcGxldGVkUCBub3cgY2xhc3NpZnkgYm90aCByb3dzIGFzIGVtYmVkZGluZ3MgaW5zdGVhZCBvZiByYWlzaW5nLgorLSBGaXhlZCB0aGUgZnVzZWQgbGluZWFyIGxvc3MgYXBwbHlpbmcgYSB6LWxvc3MgcGVuYWx0eSB3aGVuIGB6X2xvc3NfbXVsdGlwbGllcj1Ob25lYC4gSXQgbm93IGFsc28gYWNjZXB0cyB0aGUgZXh0cmEgb3V0cHV0IHJldHVybmVkIGJ5IG5ld2VyIHZlcnNpb25zIG9mIExpZ2VyLgogLSBGaXhlZCBpbnQzMiBwb2ludGVyLW9mZnNldCBvdmVyZmxvdyBpbiB0aGUgdmFsaWQtcHJlZml4IFN3aUdMVSBUcml0b24ga2VybmVscyAoZm9yd2FyZCwgZHluYW1pYy1yb3cgZm9yd2FyZCwgYW5kIGJhY2t3YXJkKS4gUm93IGFuZCBjb2x1bW4gaW5kaWNlcyBhcmUgd2lkZW5lZCB0byBpbnQ2NCBiZWZvcmUgc3RyaWRlIG11bHRpcGxpY2F0aW9uLCBzbyBuby1ncmFkaWVudCBNb0UgYWN0aXZhdGlvbiBidWZmZXJzIHdpdGggMl4zMSBvciBtb3JlIGVsZW1lbnRzIChmb3IgZXhhbXBsZSAxLDA0OCw1NzYgcm93cyBieSAyLDA0OCBCRjE2IGNvbHVtbnMpIG5vIGxvbmdlciByZWFkIG9yIHdyaXRlIHdyYXBwZWQgYWRkcmVzc2VzLgogLSBBY3RpdmF0aW9uIGNoZWNrcG9pbnRpbmcgbm93IHByZXNlcnZlcyB0aGUgUk5HIHN0YXRlIGFjcm9zcyByZWNvbXB1dGF0aW9uIHdoZW5ldmVyIGRyb3BvdXQgaXMgYWN0aXZlIChpbmNsdWRpbmcgYFJlc2lkdWFsU3RyZWFtLm1hc2tlZF9kcm9wb3V0YCksIHNvIHRoZSByZWNvbXB1dGVkIGZvcndhcmQgcmVwbGF5cyB0aGUgc2FtZSBkcm9wb3V0IG1hc2tzIGFzIHRoZSBvcmlnaW5hbCBmb3J3YXJkIGluc3RlYWQgb2YgZHJhd2luZyBuZXcgb25lcy4gUHJldmlvdXNseSB0aGlzIHdhcyBkb25lIG9ubHkgZm9yIEVNTyByb3V0aW5nLgogLSBQcmVzZXJ2ZSBPTE1vRERQIGluZmVyZW5jZSByb3VuZGluZyBpbiBuZXdseSBleHBvcnRlZCBIRiBtb2RlbHMsIGluY2x1ZGluZyBwYWNrZWQgZGVuc2Uvc2hhcmVkIHByb2plY3Rpb25zLCBwYWNrZWQgU3dpR0xVLCBhbmQgYXJjaGl0ZWN0dXJlLXNwZWNpZmljIEJGMTYgVHJhbnNmb3JtZXJFbmdpbmUgaW5kZXgtbWFwIGNvbWJpbmF0aW9uOyBzZXJpYWxpemUgdGhlIG1vZGUgYW5kIHJldGFpbiBsZWdhY3kgSEYgY29uZmlncycgZXhpc3RpbmcgbnVtZXJpY3MuIENVREEgaW5mZXJlbmNlIHdpdGhvdXQgVHJpdG9uIHVzZXMgdGhlIFRvcmNoIGFjdGl2YXRpb24gZmFsbGJhY2suCg==
+        | base64 -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: "set -euo pipefail\ngit diff --name-only FETCH_HEAD | grep '^CHANGELOG.md$'\n\
+        test \"$(git diff --numstat FETCH_HEAD -- CHANGELOG.md | cut -f1)\" = 1\n\
+        python -m pip install -q uv\nuv pip install --system 'black>=23.1,<24.0' 'isort>=5.12,<5.14'\
+        \ ruff==0.15.9\nmake lint-check\nmake style-check\nuv pip install --system\
+        \ torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu\nuv pip install\
+        \ --system -e . pytest\nexport PYTHONPATH=./src\npython -m pytest -q -rs src/test/nn/functional/cross_entropy_loss_test.py\
+        \ src/test/nn/lm_head_test.py -k 'not tp'\npython - <<'PY'\nfrom importlib\
+        \ import import_module\nfrom unittest.mock import Mock\nimport torch\nmod=import_module(\"\
+        olmo_core.nn.functional.cross_entropy_loss\")\nfor n in [3,4]:\n    for enabled\
+        \ in [False,True]:\n        kernel=Mock(return_value=(torch.tensor(1.),torch.tensor(0.02),*([None]*(n-2))))\n\
+        \        mod._fused_linear_cross_entropy_loss=kernel\n        ce,z=mod.fused_linear_cross_entropy_loss(torch.randn(2,4),torch.randn(8,4),torch.tensor([1,2]),compute_z_loss=enabled,z_loss_multiplier=0.13)\n\
+        \        assert kernel.call_args.args[6] == (0.13 if enabled else 0.0)\n \
+        \       assert (z is not None)==enabled\nprint('RESULT 3/4-output Liger argument\
+        \ and return checks passed')\nPY\n"
+  mstic310:
+    name: MSTICPy-3.10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bingdongni/msticpy
+        ref: 56524754fce7388ac6389fc6dbd419df99039337
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.10'
+    - name: STL analysis, plots, pandas accessor and threshold boundaries
+      shell: bash
+      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD^)\" = 80e14162d2485e6e9648ecd901bbe1d04a724fd1\n\
+        python -m pip install -q uv\nuv pip install --system -e . pytest pytest-check\
+        \ nbformat nbconvert filelock\npython -m pytest -q tests/analysis/test_timeseries.py\n\
+        python - <<'PY'\nfrom msticpy.analysis import timeseries\nimport pandas as\
+        \ pd\nframe = pd.read_csv('tests/testdata/time_series.csv', parse_dates=['TimeGenerated'])\n\
+        for threshold in (1.75, 2, 2.5, 3, 3.5, 4):\n    a = frame.copy().mp_timeseries.analyze(time_column='TimeGenerated',\
+        \ data_column='TotalBytesSent', score_threshold=threshold)\n    before = a['anomalies'].copy()\n\
+        \    pd.testing.assert_series_equal(before, a.mp_timeseries.apply_threshold(threshold=threshold)['anomalies'])\n\
+        \    expected = a.score.ge(threshold).astype('int64') - a.score.le(-threshold).astype('int64')\n\
+        \    pd.testing.assert_series_equal(before, expected, check_names=False)\n\
+        df=pd.DataFrame({'score':[-3.,-2.,-1.99,0.,2.99,3.,4.,None]},index=list('abcdefgh'))\n\
+        out=df.mp_timeseries.apply_threshold(threshold=3.,threshold_low=2.)\nassert\
+        \ out.anomalies.tolist()==[-1,-1,0,0,0,1,1,0]\nassert out.index.equals(df.index)\
+        \ and 'anomalies' not in df\nprint('RESULT six fixture thresholds and asymmetric\
+        \ boundary cases passed')\nPY\n"
+  mstic312:
+    name: MSTICPy-3.12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bingdongni/msticpy
+        ref: 56524754fce7388ac6389fc6dbd419df99039337
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: STL analysis, plots, pandas accessor and threshold boundaries
+      shell: bash
+      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD^)\" = 80e14162d2485e6e9648ecd901bbe1d04a724fd1\n\
+        python -m pip install -q uv\nuv pip install --system -e . pytest pytest-check\
+        \ nbformat nbconvert filelock\npython -m pytest -q tests/analysis/test_timeseries.py\n\
+        python - <<'PY'\nfrom msticpy.analysis import timeseries\nimport pandas as\
+        \ pd\nframe = pd.read_csv('tests/testdata/time_series.csv', parse_dates=['TimeGenerated'])\n\
+        for threshold in (1.75, 2, 2.5, 3, 3.5, 4):\n    a = frame.copy().mp_timeseries.analyze(time_column='TimeGenerated',\
+        \ data_column='TotalBytesSent', score_threshold=threshold)\n    before = a['anomalies'].copy()\n\
+        \    pd.testing.assert_series_equal(before, a.mp_timeseries.apply_threshold(threshold=threshold)['anomalies'])\n\
+        \    expected = a.score.ge(threshold).astype('int64') - a.score.le(-threshold).astype('int64')\n\
+        \    pd.testing.assert_series_equal(before, expected, check_names=False)\n\
+        df=pd.DataFrame({'score':[-3.,-2.,-1.99,0.,2.99,3.,4.,None]},index=list('abcdefgh'))\n\
+        out=df.mp_timeseries.apply_threshold(threshold=3.,threshold_low=2.)\nassert\
+        \ out.anomalies.tolist()==[-1,-1,0,0,0,1,1,0]\nassert out.index.equals(df.index)\
+        \ and 'anomalies' not in df\nprint('RESULT six fixture thresholds and asymmetric\
+        \ boundary cases passed')\nPY\n"
+  mstic314:
+    name: MSTICPy-3.14
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bingdongni/msticpy
+        ref: 56524754fce7388ac6389fc6dbd419df99039337
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.14'
+    - name: STL analysis, plots, pandas accessor and threshold boundaries
+      shell: bash
+      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD^)\" = 80e14162d2485e6e9648ecd901bbe1d04a724fd1\n\
+        python -m pip install -q uv\nuv pip install --system -e . pytest pytest-check\
+        \ nbformat nbconvert filelock\npython -m pytest -q tests/analysis/test_timeseries.py\n\
+        python - <<'PY'\nfrom msticpy.analysis import timeseries\nimport pandas as\
+        \ pd\nframe = pd.read_csv('tests/testdata/time_series.csv', parse_dates=['TimeGenerated'])\n\
+        for threshold in (1.75, 2, 2.5, 3, 3.5, 4):\n    a = frame.copy().mp_timeseries.analyze(time_column='TimeGenerated',\
+        \ data_column='TotalBytesSent', score_threshold=threshold)\n    before = a['anomalies'].copy()\n\
+        \    pd.testing.assert_series_equal(before, a.mp_timeseries.apply_threshold(threshold=threshold)['anomalies'])\n\
+        \    expected = a.score.ge(threshold).astype('int64') - a.score.le(-threshold).astype('int64')\n\
+        \    pd.testing.assert_series_equal(before, expected, check_names=False)\n\
+        df=pd.DataFrame({'score':[-3.,-2.,-1.99,0.,2.99,3.,4.,None]},index=list('abcdefgh'))\n\
+        out=df.mp_timeseries.apply_threshold(threshold=3.,threshold_low=2.)\nassert\
+        \ out.anomalies.tolist()==[-1,-1,0,0,0,1,1,0]\nassert out.index.equals(df.index)\
+        \ and 'anomalies' not in df\nprint('RESULT six fixture thresholds and asymmetric\
+        \ boundary cases passed')\nPY\n"
