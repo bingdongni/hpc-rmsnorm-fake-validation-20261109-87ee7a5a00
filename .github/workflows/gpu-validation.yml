@@ -1,45 +1,85 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate remote algorithm
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
-  test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+  mc:
+    name: mc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: foxglove/mcap
+        ref: 8f34ef75cba028201250803fdc54ada0cc075bcd
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo ZGlmZiAtLWdpdCBhL3J1c3QvY2xpL3NyYy9ieXRlX3NvdXJjZS5ycyBiL3J1c3QvY2xpL3NyYy9ieXRlX3NvdXJjZS5ycwppbmRleCA0ZTNjZDcwLi41MTRlZjlhIDEwMDY0NAotLS0gYS9ydXN0L2NsaS9zcmMvYnl0ZV9zb3VyY2UucnMKKysrIGIvcnVzdC9jbGkvc3JjL2J5dGVfc291cmNlLnJzCkBAIC0yMjUsOCArMjI1LDcgQEAgaW1wbCBSZW1vdGVSYW5nZVNvdXJjZSB7CiAgICAgICAgIH0KICAgICB9CiAKLSAgICAvLy8gU2hyaW5rcyB0aGUgd2luZG93IHNvIHRlc3RzIGNhbiBleGVyY2lzZSByZWZpbGxzIG9uIHNtYWxsIGZpeHR1cmVzLgotICAgICNbY2ZnKHRlc3QpXQorICAgIC8vLyBTZXQgdGhlIHJlYWQtYWhlYWQgd2luZG93OyB1c2UgemVybyBmb3Igc3BhcnNlIHJhbmRvbSByZWFkcy4KICAgICBwdWIoY3JhdGUpIGZuIHNldF9yZWFkX2FoZWFkX2J5dGVzKCZtdXQgc2VsZiwgYnl0ZXM6IHVzaXplKSB7CiAgICAgICAgIHNlbGYucmVhZF9haGVhZF9ieXRlcyA9IGJ5dGVzOwogICAgIH0KZGlmZiAtLWdpdCBhL3J1c3QvY2xpL3NyYy9yZXdyaXRlL3NpbmdsZS5ycyBiL3J1c3QvY2xpL3NyYy9yZXdyaXRlL3NpbmdsZS5ycwppbmRleCA4NmJiODI2Li5kMWI1ODZmIDEwMDY0NAotLS0gYS9ydXN0L2NsaS9zcmMvcmV3cml0ZS9zaW5nbGUucnMKKysrIGIvcnVzdC9jbGkvc3JjL3Jld3JpdGUvc2luZ2xlLnJzCkBAIC0yMCwyNCArMjAsMTA4IEBAIHB1YihjcmF0ZSkgZm4gcnVuKGFyZ3M6IFJld3JpdGVPcHRpb25zLCBzb3VyY2Vfb3B0aW9uczogU291cmNlT3B0aW9ucykgLT4gUmVzdWx0CiAgICAgaWYgbGV0IChTb21lKGlucHV0KSwgU29tZShvdXRwdXQpKSA9IChhcmdzLmZpbGUuYXNfZGVyZWYoKSwgb3B0cy5vdXRwdXQuYXNfZGVyZWYoKSkgewogICAgICAgICBzb3VyY2U6OmVuc3VyZV9kaXN0aW5jdF9sb2NhbF9pbnB1dF9vdXRwdXQoaW5wdXQsIG91dHB1dCk/OwogICAgIH0KLSAgICAvLyBBIHJld3JpdGUgcmVhZHMgdGhlIHdob2xlIGlucHV0IHRocm91Z2ggcmFuZG9tIGFjY2Vzcywgc28gYSByZW1vdGUgVVJMIGlzIGRvd25sb2FkZWQgZmlyc3QKLSAgICAvLyB1bmRlciB0aGUgc2NhbiBvcHQtaW4sIGNoZWNrZWQgZnJvbSB0aGUgcGF0aCBiZWZvcmUgYW55IHJlcXVlc3QgZ29lcyBvdXQuIFN0ZGluIGlzIHNwb29sZWQKLSAgICAvLyB0byBhIGZpbGUsIHNpbmNlIGEgcmV3cml0ZSBtYXkgc2VlayBiYWNrIHRvIHRoZSBzdW1tYXJ5LgorICAgIGlmIGxldCBTb21lKHBhdGgpID0gYXJncy5maWxlLmFzX2RlcmVmKCkuZmlsdGVyKHxwfCBzb3VyY2U6OmlzX3JlbW90ZV91cmwocCkpIHsKKyAgICAgICAgaWYgbGV0IFNvbWUoKG11dCBpbnB1dCwgc3VtbWFyeSkpID0gb3Blbl9yZW1vdGVfZmlsdGVyKHBhdGgsICZvcHRzLCBzb3VyY2Vfb3B0aW9ucyk/IHsKKyAgICAgICAgICAgIHJldHVybiBjb21tb246OndyaXRlX291dHB1dChvcHRzLm91dHB1dC5hc19kZXJlZigpLCB8c2luaywgZGlzYWJsZV9zZWVraW5nfCB7CisgICAgICAgICAgICAgICAgZmlsdGVyX3RvX3dyaXRlcigmbXV0IGlucHV0LCBzaW5rLCAmb3B0cywgZGlzYWJsZV9zZWVraW5nLCBTb21lKCZzdW1tYXJ5KSkKKyAgICAgICAgICAgIH0pOworICAgICAgICB9CisgICAgfQogICAgIGxldCBtdXQgaW5wdXQgPSBtYXRjaCBhcmdzLmZpbGUuYXNfZGVyZWYoKSB7CiAgICAgICAgIFNvbWUocGF0aCkgPT4gYnl0ZV9zb3VyY2U6Om9wZW5fbWF0ZXJpYWxpemVkX2J5dGVfc291cmNlKHBhdGgsIHNvdXJjZV9vcHRpb25zKT8sCiAgICAgICAgIE5vbmUgPT4gYnl0ZV9zb3VyY2U6Om9wZW5fc3RkaW5fYnl0ZV9zb3VyY2UoKT8sCiAgICAgfTsKIAogICAgIGNvbW1vbjo6d3JpdGVfb3V0cHV0KG9wdHMub3V0cHV0LmFzX2RlcmVmKCksIHxzaW5rLCBkaXNhYmxlX3NlZWtpbmd8IHsKLSAgICAgICAgZmlsdGVyX3RvX3dyaXRlcihpbnB1dC5hc19tdXQoKSwgc2luaywgJm9wdHMsIGRpc2FibGVfc2Vla2luZykKKyAgICAgICAgZmlsdGVyX3RvX3dyaXRlcihpbnB1dC5hc19tdXQoKSwgc2luaywgJm9wdHMsIGRpc2FibGVfc2Vla2luZywgTm9uZSkKICAgICB9KQogfQogCitmbiBvcGVuX3JlbW90ZV9maWx0ZXIoCisgICAgcGF0aDogJnN0ZDo6cGF0aDo6UGF0aCwKKyAgICBvcHRzOiAmUmVzb2x2ZWRPcHRpb25zLAorICAgIG9wdGlvbnM6IFNvdXJjZU9wdGlvbnMsCispIC0+IFJlc3VsdDxPcHRpb248KGJ5dGVfc291cmNlOjpSZW1vdGVSYW5nZVNvdXJjZSwgbWNhcDo6U3VtbWFyeSk+PiB7CisgICAgLy8gUHJlc2VydmUgdGhlIHdob2xlLWZpbGUgb3B0LWluIGJlZm9yZSBjb250YWN0aW5nIHRoZSBzZXJ2ZXIgZm9yIGFuIHVucmVzdHJpY3RlZCByZXdyaXRlLgorICAgIGlmIG9wdHMuc3RhcnQgPT0gMAorICAgICAgICAmJiBvcHRzLmVuZCA9PSB1NjQ6Ok1BWAorICAgICAgICAmJiBvcHRzLmluY2x1ZGVfdG9waWNzLmlzX2VtcHR5KCkKKyAgICAgICAgJiYgb3B0cy5leGNsdWRlX3RvcGljcy5pc19lbXB0eSgpCisgICAgICAgIHx8ICFvcHRzLmxhc3RfcGVyX2NoYW5uZWxfdG9waWNzLmlzX2VtcHR5KCkKKyAgICB7CisgICAgICAgIHJldHVybiBPayhOb25lKTsKKyAgICB9CisgICAgbGV0IFNvbWUocmVtb3RlKSA9IHNvdXJjZTo6dHJ5X29wZW5fcmVtb3RlX21jYXAocGF0aCwgb3B0aW9ucyk/IGVsc2UgeworICAgICAgICByZXR1cm4gT2soTm9uZSk7CisgICAgfTsKKyAgICBpZiAhcmVtb3RlLm9taXR0ZWRfY2hhbm5lbHMoKS5pc19lbXB0eSgpIHsKKyAgICAgICAgcmV0dXJuIE9rKE5vbmUpOworICAgIH0KKyAgICBsZXQgKHJlYWRlciwgc3VtbWFyeSkgPSByZW1vdGUuaW50b19wYXJ0cygpOworICAgIGxldCBTb21lKGJ5dGVzKSA9IHJlbW90ZV9maWx0ZXJfYnl0ZXMoJnN1bW1hcnksIG9wdHMpIGVsc2UgeworICAgICAgICByZXR1cm4gT2soTm9uZSk7CisgICAgfTsKKyAgICAvLyBJZiB0aGUgcXVlcnkgdG91Y2hlcyBuZWFybHkgdGhlIHdob2xlIG9iamVjdCwga2VlcCB0aGUgZXhpc3Rpbmcgc2VxdWVudGlhbCBkb3dubG9hZC4KKyAgICBpZiBieXRlcyA+PSByZWFkZXIuc2l6ZSgpLnNhdHVyYXRpbmdfc3ViKHJlYWRlci5zaXplKCkgLyAxMCkgeworICAgICAgICByZXR1cm4gT2soTm9uZSk7CisgICAgfQorICAgIGxldCBtdXQgaW5wdXQgPSBieXRlX3NvdXJjZTo6UmVtb3RlUmFuZ2VTb3VyY2U6Om5ldyhyZWFkZXIsIG9wdGlvbnMpOworICAgIHNvdXJjZTo6cmVxdWlyZV9yZW1vdGVfaW5kZXhlZF9yZWFkX2J1ZGdldCgmaW5wdXQsIGJ5dGVzLCAiaW5kZXhlZCByZW1vdGUgZmlsdGVyIik/OworICAgIGlucHV0LnNldF9yZWFkX2FoZWFkX2J5dGVzKDApOworICAgIGlmICFjb21tb246OnN1bW1hcnlfaW5kZXhlc19hbGxfbWVzc2FnZXMoJm11dCBpbnB1dCwgJnN1bW1hcnkpPyB7CisgICAgICAgIHJldHVybiBPayhOb25lKTsKKyAgICB9CisgICAgT2soU29tZSgoaW5wdXQsIHN1bW1hcnkpKSkKK30KKworLy8gQ29zdCB0aGUgaW5kZXggY29tcGxldGVuZXNzIGNoZWNrIGFzIHdlbGwgYXMgdGhlIHJlY29yZHMgdGhlIGluZGV4ZWQgd3JpdGVyIHdpbGwgZmV0Y2guCisvLyBNaXNzaW5nIGF1eGlsaWFyeSBpbmRleGVzIHdvdWxkIG1ha2UgdGhlIHdyaXRlciBzY2FuIHRvcC1sZXZlbCByZWNvcmRzLgorZm4gcmVtb3RlX2ZpbHRlcl9ieXRlcyhzdW1tYXJ5OiAmbWNhcDo6U3VtbWFyeSwgb3B0czogJlJlc29sdmVkT3B0aW9ucykgLT4gT3B0aW9uPHU2ND4geworICAgIGxldCBzdGF0cyA9IHN1bW1hcnkuc3RhdHMuYXNfcmVmKCk/OworICAgIGlmIHN1bW1hcnkuY2h1bmtfaW5kZXhlcy5pc19lbXB0eSgpCisgICAgICAgIHx8ICFjb21tb246OnN1bW1hcnlfc3VwcG9ydHNfaW5kZXhlZF9yZWFkKHN1bW1hcnkpCisgICAgICAgIHx8IChvcHRzLmluY2x1ZGVfbWV0YWRhdGEKKyAgICAgICAgICAgICYmIHN0YXRzLm1ldGFkYXRhX2NvdW50IGFzIHVzaXplICE9IHN1bW1hcnkubWV0YWRhdGFfaW5kZXhlcy5sZW4oKSkKKyAgICAgICAgfHwgKG9wdHMuaW5jbHVkZV9hdHRhY2htZW50cworICAgICAgICAgICAgJiYgc3RhdHMuYXR0YWNobWVudF9jb3VudCBhcyB1c2l6ZSAhPSBzdW1tYXJ5LmF0dGFjaG1lbnRfaW5kZXhlcy5sZW4oKSkKKyAgICB7CisgICAgICAgIHJldHVybiBOb25lOworICAgIH0KKyAgICBsZXQgbXV0IGJ5dGVzID0gMHU2NDsKKyAgICBmb3IgY2h1bmsgaW4gJnN1bW1hcnkuY2h1bmtfaW5kZXhlcyB7CisgICAgICAgIGJ5dGVzID0gYnl0ZXMuY2hlY2tlZF9hZGQoY2h1bmsubWVzc2FnZV9pbmRleF9sZW5ndGgpPzsKKyAgICAgICAgaWYgKG9wdHMuZW5kID09IHU2NDo6TUFYIHx8IGNodW5rLm1lc3NhZ2Vfc3RhcnRfdGltZSA8IG9wdHMuZW5kKQorICAgICAgICAgICAgJiYgY2h1bmsubWVzc2FnZV9lbmRfdGltZSA+PSBvcHRzLnN0YXJ0CisgICAgICAgICAgICAmJiAoY2h1bmsubWVzc2FnZV9pbmRleF9vZmZzZXRzLmlzX2VtcHR5KCkKKyAgICAgICAgICAgICAgICB8fCBjaHVuay5tZXNzYWdlX2luZGV4X29mZnNldHMua2V5cygpLmFueSh8aWR8IHsKKyAgICAgICAgICAgICAgICAgICAgc3VtbWFyeQorICAgICAgICAgICAgICAgICAgICAgICAgLmNoYW5uZWxzCisgICAgICAgICAgICAgICAgICAgICAgICAuZ2V0KGlkKQorICAgICAgICAgICAgICAgICAgICAgICAgLmlzX3NvbWVfYW5kKHxjfCBpbmNsdWRlX3RvcGljKCZjLnRvcGljLCBvcHRzKSkKKyAgICAgICAgICAgICAgICB9KSkKKyAgICAgICAgeworICAgICAgICAgICAgYnl0ZXMgPSBieXRlcy5jaGVja2VkX2FkZChjaHVuay5jaHVua19sZW5ndGgpPzsKKyAgICAgICAgfQorICAgIH0KKyAgICBpZiBvcHRzLmluY2x1ZGVfbWV0YWRhdGEgeworICAgICAgICBmb3IgaW5kZXggaW4gJnN1bW1hcnkubWV0YWRhdGFfaW5kZXhlcyB7CisgICAgICAgICAgICBieXRlcyA9IGJ5dGVzLmNoZWNrZWRfYWRkKGluZGV4Lmxlbmd0aCk/OworICAgICAgICB9CisgICAgfQorICAgIGlmIG9wdHMuaW5jbHVkZV9hdHRhY2htZW50cyB7CisgICAgICAgIGZvciBpbmRleCBpbiAmc3VtbWFyeS5hdHRhY2htZW50X2luZGV4ZXMgeworICAgICAgICAgICAgYnl0ZXMgPSBieXRlcy5jaGVja2VkX2FkZChpbmRleC5sZW5ndGgpPzsKKyAgICAgICAgfQorICAgIH0KKyAgICBTb21lKGJ5dGVzKQorfQorCiBmbiBmaWx0ZXJfdG9fd3JpdGVyPFc6IFdyaXRlICsgU2Vlaz4oCiAgICAgaW5wdXQ6ICZtdXQgZHluIEJ5dGVTb3VyY2UsCiAgICAgc2luazogVywKICAgICBvcHRzOiAmUmVzb2x2ZWRPcHRpb25zLAogICAgIGRpc2FibGVfc2Vla2luZzogYm9vbCwKKyAgICBpbmRleGVkOiBPcHRpb248Jm1jYXA6OlN1bW1hcnk+LAogKSAtPiBSZXN1bHQ8KCk+IHsKICAgICBsZXQgcHJvZmlsZSA9IGNvbW1vbjo6cmVhZF9oZWFkZXIoaW5wdXQpPwogICAgICAgICAubWFwKHxoZWFkZXJ8IGhlYWRlci5wcm9maWxlKQpAQCAtNTMsNyArMTM3LDExIEBAIGZuIGZpbHRlcl90b193cml0ZXI8VzogV3JpdGUgKyBTZWVrPigKICAgICAgICAgfSwKICAgICAgICAgZGlzYWJsZV9zZWVraW5nLAogICAgICk/OwotICAgIGZpbHRlcl93aXRoX3dyaXRlcihpbnB1dCwgJm11dCB3cml0ZXIsIG9wdHMpPzsKKyAgICBpZiBsZXQgU29tZShzdW1tYXJ5KSA9IGluZGV4ZWQgeworICAgICAgICBmaWx0ZXJfaW5kZXhlZChpbnB1dCwgc3VtbWFyeSwgJm11dCB3cml0ZXIsIG9wdHMpPzsKKyAgICB9IGVsc2UgeworICAgICAgICBmaWx0ZXJfd2l0aF93cml0ZXIoaW5wdXQsICZtdXQgd3JpdGVyLCBvcHRzKT87CisgICAgfQogICAgIHdyaXRlci5maW5pc2goKS5jb250ZXh0KCJmYWlsZWQgdG8gZmluaXNoIG1jYXAgd3JpdGVyIik/OwogICAgIE9rKCgpKQogfQpAQCAtNDk0LDcgKzU4Miw3IEBAIG1vZCB0ZXN0cyB7CiAgICAgZm4gZmlsdGVyX2J5dGVzKGlucHV0OiAmW3U4XSwgb3B0czogJlJlc29sdmVkT3B0aW9ucykgLT4gUmVzdWx0PFZlYzx1OD4+IHsKICAgICAgICAgbGV0IG11dCBzb3VyY2UgPSBNZW1vcnlTb3VyY2U6Om5ldyhpbnB1dC50b192ZWMoKSk7CiAgICAgICAgIGxldCBtdXQgb3V0cHV0ID0gQ3Vyc29yOjpuZXcoVmVjOjpuZXcoKSk7Ci0gICAgICAgIGZpbHRlcl90b193cml0ZXIoJm11dCBzb3VyY2UsICZtdXQgb3V0cHV0LCBvcHRzLCBmYWxzZSk/OworICAgICAgICBmaWx0ZXJfdG9fd3JpdGVyKCZtdXQgc291cmNlLCAmbXV0IG91dHB1dCwgb3B0cywgZmFsc2UsIE5vbmUpPzsKICAgICAgICAgT2sob3V0cHV0LmludG9faW5uZXIoKSkKICAgICB9CiAKQEAgLTY1OCw2ICs3NDYsNyBAQCBtb2QgdGVzdHMgewogICAgICAgICAgICAgJm11dCBDdXJzb3I6Om5ldyhWZWM6Om5ldygpKSwKICAgICAgICAgICAgICZpbmNsdWRlX2FsbF9vcHRpb25zKCksCiAgICAgICAgICAgICBmYWxzZSwKKyAgICAgICAgICAgIE5vbmUsCiAgICAgICAgICkKICAgICAgICAgLmV4cGVjdF9lcnIoImEgY29ycnVwdCBjaHVuayBtdXN0IGZhaWwgdGhlIHJld3JpdGUiKTsKICAgICAgICAgYXNzZXJ0ISgKQEAgLTcxOSw2ICs4MDgsMzggQEAgbW9kIHRlc3RzIHsKICAgICAgICAgICAgIC5jb2xsZWN0KCkKICAgICB9CiAKKyAgICAjW3Rlc3RdCisgICAgZm4gcmVtb3RlX2ZpbHRlcl9jb3N0c19vbmx5X3NlbGVjdGVkX2NodW5rc19hbmRfcmVxdWlyZWRfaW5kZXhlcygpIHsKKyAgICAgICAgbGV0IGRhdGEgPSB3cml0ZV9maWx0ZXJfdGVzdF9pbnB1dCh0cnVlLCBmYWxzZSk7CisgICAgICAgIGxldCBzdW1tYXJ5ID0gbWNhcDo6U3VtbWFyeTo6cmVhZCgmZGF0YSkudW53cmFwKCkudW53cmFwKCk7CisgICAgICAgIGxldCBuYXJyb3cgPSB0aW1lX3dpbmRvd2VkX29wdGlvbnMoMTAsIDExKTsKKyAgICAgICAgbGV0IGFsbCA9IHN1cGVyOjpyZW1vdGVfZmlsdGVyX2J5dGVzKCZzdW1tYXJ5LCAmaW5jbHVkZV9hbGxfb3B0aW9ucygpKS51bndyYXAoKTsKKyAgICAgICAgbGV0IHNlbGVjdGVkID0gc3VwZXI6OnJlbW90ZV9maWx0ZXJfYnl0ZXMoJnN1bW1hcnksICZuYXJyb3cpLnVud3JhcCgpOworICAgICAgICBhc3NlcnQhKHNlbGVjdGVkIDwgYWxsKTsKKyAgICAgICAgYXNzZXJ0ISgKKyAgICAgICAgICAgIHNlbGVjdGVkCisgICAgICAgICAgICAgICAgPj0gc3VtbWFyeQorICAgICAgICAgICAgICAgICAgICAuY2h1bmtfaW5kZXhlcworICAgICAgICAgICAgICAgICAgICAuaXRlcigpCisgICAgICAgICAgICAgICAgICAgIC5tYXAofGN8IGMubWVzc2FnZV9pbmRleF9sZW5ndGgpCisgICAgICAgICAgICAgICAgICAgIC5zdW06Ojx1NjQ+KCkKKyAgICAgICAgKTsKKworICAgICAgICBsZXQgbXV0IGF0X21heCA9IHN1bW1hcnkuY2xvbmUoKTsKKyAgICAgICAgZm9yIGNodW5rIGluICZtdXQgYXRfbWF4LmNodW5rX2luZGV4ZXMgeworICAgICAgICAgICAgY2h1bmsubWVzc2FnZV9zdGFydF90aW1lID0gdTY0OjpNQVg7CisgICAgICAgICAgICBjaHVuay5tZXNzYWdlX2VuZF90aW1lID0gdTY0OjpNQVg7CisgICAgICAgIH0KKyAgICAgICAgYXNzZXJ0X2VxISgKKyAgICAgICAgICAgIHN1cGVyOjpyZW1vdGVfZmlsdGVyX2J5dGVzKCZhdF9tYXgsICZpbmNsdWRlX2FsbF9vcHRpb25zKCkpLAorICAgICAgICAgICAgU29tZShhbGwpCisgICAgICAgICk7CisKKyAgICAgICAgbGV0IG11dCBpbmNvbXBsZXRlID0gc3VtbWFyeTsKKyAgICAgICAgaW5jb21wbGV0ZS5zdGF0cyA9IE5vbmU7CisgICAgICAgIGFzc2VydF9lcSEoc3VwZXI6OnJlbW90ZV9maWx0ZXJfYnl0ZXMoJmluY29tcGxldGUsICZuYXJyb3cpLCBOb25lKTsKKyAgICB9CisKICAgICBmbiBpbmNsdWRlX2FsbF9vcHRpb25zKCkgLT4gUmVzb2x2ZWRPcHRpb25zIHsKICAgICAgICAgUmVzb2x2ZWRPcHRpb25zIHsKICAgICAgICAgICAgIG91dHB1dDogTm9uZSwKZGlmZiAtLWdpdCBhL3J1c3QvY2xpL3NyYy9zb3VyY2UucnMgYi9ydXN0L2NsaS9zcmMvc291cmNlLnJzCmluZGV4IDJjYjk0NDcuLmQ5MjY2MmEgMTAwNjQ0Ci0tLSBhL3J1c3QvY2xpL3NyYy9zb3VyY2UucnMKKysrIGIvcnVzdC9jbGkvc3JjL3NvdXJjZS5ycwpAQCAtMTQ1LDYgKzE0NSwxMCBAQCBwdWIgc3RydWN0IFJlbW90ZU1jYXAgewogfQogCiBpbXBsIFJlbW90ZU1jYXAgeworICAgIHB1YihjcmF0ZSkgZm4gaW50b19wYXJ0cyhzZWxmKSAtPiAoUmVtb3RlUmFuZ2VSZWFkZXIsIG1jYXA6OlN1bW1hcnkpIHsKKyAgICAgICAgKHNlbGYucmVhZGVyLCBzZWxmLnN1bW1hcnkpCisgICAgfQorCiAgICAgcHViIGZuIHN1bW1hcnkoJnNlbGYpIC0+ICZtY2FwOjpTdW1tYXJ5IHsKICAgICAgICAgJnNlbGYuc3VtbWFyeQogICAgIH0KZGlmZiAtLWdpdCBhL3dlYnNpdGUvZG9jcy9ndWlkZXMvY2xpLm1kIGIvd2Vic2l0ZS9kb2NzL2d1aWRlcy9jbGkubWQKaW5kZXggOTMxYzY0MC4uMDk5ODVjNyAxMDA2NDQKLS0tIGEvd2Vic2l0ZS9kb2NzL2d1aWRlcy9jbGkubWQKKysrIGIvd2Vic2l0ZS9kb2NzL2d1aWRlcy9jbGkubWQKQEAgLTM1NSw3ICszNTUsOSBAQCBJbmRleGVkIHJlYWRzIHVzZSB0aGUgc3VtbWFyeSBpbmRleCBhdCB0aGUgZW5kIG9mIHRoZSBmaWxlIHRvIGZldGNoIG9ubHkgdGhlIGJ5dAogCiAjIyMjIEFsbG93aW5nIGZ1bGwgcmVtb3RlIHNjYW5zCiAKLVNvbWUgb3BlcmF0aW9ucyBtdXN0IHJlYWQgb3IgZG93bmxvYWQgdGhlIGVudGlyZSByZW1vdGUgZmlsZTogY29tbWFuZHMgdGhhdCByZXdyaXRlIGEgZmlsZSAoYGZpbHRlcmAsIGBtZXJnZWAsIGBjb252ZXJ0YCwgYHJlY292ZXJgKSBhbmQgYW55IGNvbW1hbmQgdGhhdCBmYWxscyBiYWNrIHRvIGEgbGluZWFyIHNjYW4gKGZvciBleGFtcGxlIGEgcmVtb3RlIGZpbGUgd2l0aCBubyBzdW1tYXJ5IHNlY3Rpb24sIGEgc2VydmVyIHRoYXQgZG9lcyBub3Qgc3VwcG9ydCByYW5nZSByZXF1ZXN0cywgb3IgYGNhdGAgcmVhZGluZyBtZXNzYWdlIHBheWxvYWRzKS4gVGhlc2UgcmVxdWlyZSB0aGUgYC0tYWxsb3ctcmVtb3RlLXNjYW5gIGZsYWcgdG8gb3B0IGluIHRvIHRoZSBsYXJnZXIgdHJhbnNmZXI6CitBIHRvcGljIG9yIHRpbWUgZmlsdGVyIGNhbiByZWFkIHNlbGVjdGVkIGNodW5rcyBkaXJlY3RseSBmcm9tIGFuIGluZGV4ZWQgcmVtb3RlIGZpbGUgd2hlbiB0aGUgc3VtbWFyeSBhY2NvdW50cyBmb3IgdGhlIG1lc3NhZ2VzIGFuZCByZXF1ZXN0ZWQgbWV0YWRhdGEgYW5kIGF0dGFjaG1lbnRzLiBBIGJyb2FkIGZpbHRlciwgYW4gaW5jb21wbGV0ZSBpbmRleCwgb3IgYSBsYXN0LXBlci1jaGFubmVsIHF1ZXJ5IHVzZXMgdGhlIHdob2xlLWZpbGUgcGF0aC4KKworU29tZSBvcGVyYXRpb25zIG11c3QgcmVhZCBvciBkb3dubG9hZCB0aGUgZW50aXJlIHJlbW90ZSBmaWxlOiB3aG9sZS1maWxlIHJld3JpdGVzIChgZmlsdGVyYCwgYG1lcmdlYCwgYGNvbnZlcnRgLCBgcmVjb3ZlcmApIGFuZCBhbnkgY29tbWFuZCB0aGF0IGZhbGxzIGJhY2sgdG8gYSBsaW5lYXIgc2NhbiAoZm9yIGV4YW1wbGUgYSByZW1vdGUgZmlsZSB3aXRoIG5vIHN1bW1hcnkgc2VjdGlvbiwgYSBzZXJ2ZXIgdGhhdCBkb2VzIG5vdCBzdXBwb3J0IHJhbmdlIHJlcXVlc3RzLCBvciBgY2F0YCByZWFkaW5nIG1lc3NhZ2UgcGF5bG9hZHMpLiBUaGVzZSByZXF1aXJlIHRoZSBgLS1hbGxvdy1yZW1vdGUtc2NhbmAgZmxhZyB0byBvcHQgaW4gdG8gdGhlIGxhcmdlciB0cmFuc2ZlcjoKIAogYGBgCiBtY2FwIGZpbHRlciAtLWFsbG93LXJlbW90ZS1zY2FuIGdzOi8veW91ci1yZW1vdGUtYnVja2V0L2RlbW8ubWNhcCAtbyBmaWx0ZXJlZC5tY2FwIC15IC90Zgo=
+        | base64 -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: "set -euo pipefail\nset -euxo pipefail\nsudo apt-get -qq update\nsudo apt-get\
+        \ -qq install -y protobuf-compiler\ngit lfs pull\ncargo fmt -p mcap-cli --\
+        \ --check\ncargo test -p mcap-cli --locked\ncargo build -p mcap-cli --locked\n\
+        \npython3 -m venv /tmp/mcap-env\n/tmp/mcap-env/bin/pip install -q mcap\n/tmp/mcap-env/bin/python\
+        \ - <<'PY'\n\"\"\"Exercise the Rust CLI over HTTP, inspect actual range traffic\
+        \ and reread the output.\"\"\"\nimport random,subprocess,tempfile,threading\n\
+        from pathlib import Path\nfrom http.server import HTTPServer,BaseHTTPRequestHandler\n\
+        from mcap.writer import Writer,CompressionType,IndexType\nfrom mcap.reader\
+        \ import make_reader\ndef read(p):\n    with p.open('rb') as f:\n        r=make_reader(f)\n\
+        \        return ([(s.name,c.topic,m.sequence,m.log_time,m.publish_time,m.data)\
+        \ for s,c,m in r.iter_messages(topics=['/lidar'])],\n                [(m.name,m.metadata)\
+        \ for m in r.iter_metadata()],\n                [(a.name,a.data) for a in\
+        \ r.iter_attachments()])\ndef exercise(root,index):\n    infile=root/'recording.mcap';outfile=root/'filtered.mcap'\n\
+        \    with infile.open('wb') as out:\n        w=Writer(out,chunk_size=100000,compression=CompressionType.NONE,index_types=IndexType.ALL\
+        \ if index else IndexType.NONE)\n        w.start();schema=w.register_schema('sample','text',b'bytes')\n\
+        \        ids=[w.register_channel(t,'opaque',schema) for t in ('/lidar','/imu')]\n\
+        \        rng=random.Random(283)\n        for i in range(3072):w.add_message(ids[int(i>=64)],i,rng.randbytes(4096),i+10,i)\n\
+        \        w.add_metadata('config',{'unit':'mm'});w.add_attachment(12,11,'note','text/plain',b'run\
+        \ 1');w.finish()\n    size=infile.stat().st_size; traffic=[]\n    class Serve(BaseHTTPRequestHandler):\n\
+        \        def log_message(self,*args):pass\n        def do_HEAD(self):\n  \
+        \          self.send_response(200);self.send_header('Content-Length',str(size));self.send_header('Accept-Ranges','bytes');self.end_headers()\n\
+        \        def do_GET(self):\n            value=self.headers.get('Range')\n\
+        \            start,end=0,size-1\n            if value:\n                left,right=value[6:].split('-')\n\
+        \                if left:start=int(left);end=min(size-1,int(right)) if right\
+        \ else size-1\n                else:start=max(0,size-int(right))\n       \
+        \     traffic.append((start,end,value))\n            self.send_response(206\
+        \ if value else 200)\n            self.send_header('Content-Length',str(end-start+1));self.send_header('Accept-Ranges','bytes')\n\
+        \            if value:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')\n\
+        \            self.end_headers()\n            with infile.open('rb') as handle:handle.seek(start);self.wfile.write(handle.read(end-start+1))\n\
+        \    with HTTPServer(('127.0.0.1',0),Serve) as server:\n        t=threading.Thread(target=server.serve_forever,daemon=True);t.start()\n\
+        \        try:\n            url=f'http://127.0.0.1:{server.server_port}/input.mcap'\n\
+        \            cmd=['target/debug/mcap','filter',url,'-o',str(outfile),'-y','/lidar']\n\
+        \            if not index:outfile.write_bytes(b'keep me')\n            p=subprocess.run(cmd,capture_output=True,text=True)\n\
+        \            if not index:\n                assert p.returncode!=0 and '--allow-remote-scan'\
+        \ in p.stderr and outfile.read_bytes()==b'keep me',p.stderr\n            \
+        \    assert all(r for _,_,r in traffic)\n                cmd.insert(1,'--allow-remote-scan');subprocess.run(cmd,check=True)\n\
+        \            else:\n                assert p.returncode==0,p.stderr\n    \
+        \            transferred=sum(e-s+1 for s,e,_ in traffic)\n               \
+        \ assert all(r for _,_,r in traffic) and transferred<size//3,(traffic,size)\n\
+        \                print('indexed bytes',transferred,'of',size,'requests',len(traffic))\n\
+        \            actual=read(outfile);assert len(actual[0])==64 and actual[1]\
+        \ and actual[2]\n            if index:assert actual==read(infile)\n      \
+        \      with outfile.open('rb') as f:assert {c.topic for _,c,_ in make_reader(f).iter_messages()}=={'/lidar'}\n\
+        \            if index:\n                before=outfile.read_bytes()\n    \
+        \            with infile.open('r+b') as f:\n                    f.write(b'badmagic')\n\
+        \                failed=subprocess.run(cmd,capture_output=True,text=True)\n\
+        \                assert failed.returncode!=0 and before==outfile.read_bytes()\
+        \ and not Path(str(outfile)+'.part').exists(),failed\n                print('RESULT\
+        \ output preserved on invalid input')\n        finally:server.shutdown();t.join()\n\
+        with tempfile.TemporaryDirectory() as d:\n    for index in (True,False):exercise(Path(d),index)\n\
+        \n\nPY\ncargo clippy -p mcap-cli --locked --all-targets -- --no-deps -D warnings\n\
+        \n"
