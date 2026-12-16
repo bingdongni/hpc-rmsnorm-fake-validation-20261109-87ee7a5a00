@@ -1,45 +1,130 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate gpytorch-compare on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
-  test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
-    env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+  compare:
+    name: Compare the parent and PR with Torch 2.17 nightly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bingdongni/gpytorch
+        ref: 1231ab597aebea5e31fdb2c40b9b3487f6600df7
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.11'
+    - name: Install dependencies
+      run: "if [[ ${{ matrix.pytorch-version }} = \"main\" ]]; then\n  pip install\
+        \ --pre torch==2.17.0.dev20261215+cpu --index-url https://download.pytorch.org/whl/nightly/cpu;\n\
+        else\n  pip install \"numpy>=2.0,<2.1\"\n  pip install torch==2.4.1 --index-url\
+        \ https://download.pytorch.org/whl/cpu\nfi\npip install -e .\nif [[ ${{ matrix.extras\
+        \ }} == \"with-extras\" ]]; then\n  pip install \"pyro-ppl>=1.8\";\n  pip\
+        \ install pykeops;\n  pip install faiss-cpu;  # Unofficial pip release: https://pypi.org/project/faiss-cpu/#history\n\
+        \  pip install onnx onnxruntime onnxscript;  # For ONNX export tests\nfi\n"
+      shell: bash
+    - name: Compare the published dependency on the parent commit and PR
+      shell: bash
+      run: "set -euo pipefail\npython - <<'PY'\nimport importlib.metadata as meta\n\
+        import torch\nprint(torch.__version__, meta.version(\"linear_operator\"))\n\
+        assert meta.version('linear_operator') == '0.6.1'\nPY\ntest \"$(git rev-parse\
+        \ HEAD^)\" = e1302d24cbd334649ada70608cbe98e903a47a83\nmkdir \"$RUNNER_TEMP/upstream\"\
+        \ngit archive HEAD^ | tar -x -C \"$RUNNER_TEMP/upstream\"\nfor path in \"\
+        $RUNNER_TEMP/upstream\" \"$GITHUB_WORKSPACE\"; do\n  (cd \"$path\" && python\
+        \ - <<'PY'\nimport importlib.util\nfrom pathlib import Path\nimport traceback\n\
+        source=Path(importlib.util.find_spec(\"gpytorch\").origin).resolve()\nprint(source)\n\
+        assert source == Path.cwd() / \"gpytorch\" / \"__init__.py\"\ntry:\n    import\
+        \ gpytorch\nexcept AttributeError as exc:\n    lines=traceback.format_exc()\n\
+        \    assert \"module 'torch.jit' has no attribute 'script'\" in str(exc)\n\
+        \    assert \"linear_operator/utils/linear_cg.py\" in lines\n    print(\"\
+        Reproduced the same linear_operator import failure:\", exc)\nelse:\n    raise\
+        \ AssertionError(\"Import failure was not reproduced\")\nPY\n  )\ndone\n"
+    - name: Use linear_operator with the upstream torch.jit.script fix
+      shell: bash
+      run: 'python -m pip install --no-deps --force-reinstall ''git+https://github.com/cornellius-gp/linear_operator.git@1c5e24bc774352461be818b9d347e93ddee7d7f7''
+
+        python -c ''import gpytorch,torch,linear_operator;print(torch.__version__,linear_operator.__version__,gpytorch.__file__)''
+
+        '
+    - name: Run the affected suite and independent training checks
+      shell: bash
+      run: "python -m unittest -v test.mlls.test_exact_marginal_log_likelihood test.examples.test_missing_data\
+        \ test.distributions.test_multitask_multivariate_normal\npython -m unittest\
+        \ discover -s test/mlls -v\ncat > \"$RUNNER_TEMP/masked_training.py\" <<'PY'\n\
+        \"\"\"Compare training on incomplete task-major targets with explicit Gaussian\
+        \ conditioning.\"\"\"\nfrom pathlib import Path\nimport sys\nimport torch\n\
+        \ncheckout, device, expectation = sys.argv[1:]\nsys.path.insert(0, str(Path(checkout).resolve()))\n\
+        import gpytorch\nfrom gpytorch.distributions import MultitaskMultivariateNormal,\
+        \ MultivariateNormal\n\n\nclass TwoOutputs(gpytorch.models.ExactGP):\n   \
+        \ def __init__(self, x, y, likelihood):\n        super().__init__(x, y, likelihood)\n\
+        \        self.log_scales = torch.nn.Parameter(x.new_tensor([-0.4, 0.7]))\n\
+        \n    def forward(self, x):\n        distance = (x - x.mT).square()\n    \
+        \    distributions = []\n        for task, scale in enumerate(self.log_scales.exp()):\n\
+        \            k = scale * torch.exp(-distance * (task + 1))\n            mean\
+        \ = (task + 1) * x.squeeze(-1) + task\n            distributions.append(MultivariateNormal(mean,\
+        \ k))\n        return MultitaskMultivariateNormal.from_independent_mvns(distributions)\n\
+        \n\ndef case(batched, dtype):\n    x = torch.linspace(-1, 1, 5, device=device,\
+        \ dtype=dtype).unsqueeze(-1)\n    y = torch.stack((x[:, 0].sin(), 2 * x[:,\
+        \ 0].cos()), dim=-1)\n    y[0, 1] = y[3, 0] = torch.nan\n    if batched:\n\
+        \        x = torch.stack((x, x + 0.2))\n        y = torch.stack((y, y + 0.3))\n\
+        \        y[1, 1, 0] = torch.nan\n    likelihood = gpytorch.likelihoods.MultitaskGaussianLikelihood(num_tasks=2,\
+        \ has_global_noise=False)\n    model = TwoOutputs(x, y, likelihood).to(device=device,\
+        \ dtype=dtype)\n    likelihood.task_noises = y.new_tensor([0.12, 0.65])\n\
+        \    model.train()\n    out = model(x)\n    with gpytorch.settings.observation_nan_policy(\"\
+        mask\"):\n        actual = gpytorch.mlls.ExactMarginalLogLikelihood(likelihood,\
+        \ model)(out, y)\n    # Compute the density of each independently observed\
+        \ task in data order.\n    keep = ~y.reshape(-1, 5, 2).isnan().any(dim=0)\n\
+        \    reference = 0\n    for t, scale in enumerate(model.log_scales.exp()):\n\
+        \        points = x[..., keep[:, t], :]\n        cov = scale * torch.exp(-(points\
+        \ - points.mT).square() * (t + 1))\n        cov = cov + torch.eye(cov.shape[-1],\
+        \ device=device, dtype=dtype) * likelihood.task_noises[..., t]\n        m\
+        \ = (t + 1) * points.squeeze(-1) + t\n        reference += torch.distributions.MultivariateNormal(m,\
+        \ covariance_matrix=cov).log_prob(y[..., keep[:, t], t])\n    reference =\
+        \ reference / out.event_shape.numel()\n    params = [model.log_scales, likelihood.raw_task_noises]\n\
+        \    ga = torch.autograd.grad(actual.sum(), params)\n    gr = torch.autograd.grad(reference.sum(),\
+        \ params)\n    delta = (actual-reference).abs().max().item()\n    grad_delta\
+        \ = max((a-b).abs().max().item() for a,b in zip(ga,gr))\n    print(f\"Compared\
+        \ {device=} {dtype=} {batched=} max loss delta={delta:.8g} gradient delta={grad_delta:.8g}\"\
+        , flush=True)\n    if expectation == \"baseline\":\n        assert delta >\
+        \ 0.01 and grad_delta > 0.001\n    else:\n        torch.testing.assert_close(actual,\
+        \ reference)\n        for a,b in zip(ga,gr):\n            torch.testing.assert_close(a,b)\n\
+        \n\nassert Path(gpytorch.__file__).resolve().is_relative_to(Path(checkout).resolve())\n\
+        print(\"Device\", device, torch.cuda.get_device_name() if device == \"cuda\"\
+        \ else \"CPU\", torch.__version__, flush=True)\nfor dtype in (torch.float64,\
+        \ torch.float32):\n    for batched in (False, True):\n        case(batched,\
+        \ dtype)\n\nPY\npython \"$RUNNER_TEMP/masked_training.py\" \"$RUNNER_TEMP/upstream\"\
+        \ cpu baseline\npython \"$RUNNER_TEMP/masked_training.py\" \"$GITHUB_WORKSPACE\"\
+        \ cpu fixed\n"
+    - name: Compare the four nightly failures with the unmodified parent
+      shell: bash
+      run: "python - <<'PY'\nimport os,subprocess,sys,re\ncases=['test.examples.test_svgp_gp_regression.TestSVGPRegression.test_loading_old_model']\n\
+        cases+=['test.likelihoods.test_multitask_gaussian_likelihood.TestMultitaskGaussianLikelihood'+s+'.test_setters'\
+        \ for s in ('','Batch','NonInterleaved')]\ndef compare(path):\n    print('Source:',path,flush=True)\n\
+        \    t=subprocess.run([sys.executable,'-c','import gpytorch,sys,pathlib,unittest;print(gpytorch.__file__);assert\
+        \ pathlib.Path(gpytorch.__file__).resolve()==pathlib.Path.cwd()/\"gpytorch/__init__.py\"\
+        ;unittest.main(module=None)',*cases], cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,\
+        \ text=True)\n    print(t.stdout)\n    rows=[line for line in t.stdout.splitlines()\
+        \ if line.startswith(('FAIL:','ERROR:', 'AssertionError:', '_pickle.UnpicklingError:'))]\n\
+        \    assert t.returncode==1 and 'FAILED (failures=3, errors=1)' in t.stdout\
+        \ and len(rows)==8\n    return rows\nassert compare(os.environ['RUNNER_TEMP']+'/upstream')==compare(os.environ['GITHUB_WORKSPACE'])\n\
+        print('RESULT Identical three setter failures and one legacy checkpoint error\
+        \ on the unmodified parent and PR.')\nPY\n"
+    - name: Check Pyro compatibility independently of GPyTorch
+      shell: bash
+      run: "python -m pip install -q pyro-ppl==1.9.2\ncd \"$RUNNER_TEMP\"\npython\
+        \ - <<'PY'\nimport traceback\ntry:\n    import pyro\nexcept AttributeError\
+        \ as err:\n    assert 'pyro/distributions/util.py' in traceback.format_exc()\n\
+        \    assert \"module 'torch.jit' has no attribute 'script'\" in str(err)\n\
+        \    print('RESULT import pyro fails without importing gpytorch:',err)\nelse:\n\
+        \    print('Pyro imported')\nPY\n"
+    strategy:
+      matrix:
+        pytorch-version:
+        - main
+        extras:
+        - no-extras
+      fail-fast: false
