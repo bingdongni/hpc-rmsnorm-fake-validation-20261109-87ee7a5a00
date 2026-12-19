@@ -41,4 +41,4 @@ jobs:
         \    out=provider.calc(ordinary+filtered,qrels,run)\n    assert len(out.per_query)==20\n\
         \    for m in filtered:\n        assert dict((q,v) for q,n,v in out.per_query\
         \ if n==m)=={'2':1.,'3':0.}\n        assert out.aggregated[m]==.5\n    print('RESULT',\
-        \ provider.NAME,'five metrics retain the same two queries')\nPY\n"
+        \ type(provider).__name__,'five metrics retain the same two queries')\nPY\n"
