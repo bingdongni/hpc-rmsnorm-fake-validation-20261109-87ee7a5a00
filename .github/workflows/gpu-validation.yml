@@ -31,7 +31,7 @@ jobs:
 
         cd docs
 
-        python -m pip show bibtexparser | head -n 3
+        python -m pip show bibtexparser
 
         if make html SPHINXOPTS="-W --keep-going" > "$RUNNER_TEMP/base.log" 2>&1;
         then echo "RESULT unpinned base succeeded"; else grep -F "has no attribute
@@ -42,7 +42,7 @@ jobs:
 
         python -m pip install -q ''bibtexparser<2''
 
-        python -m pip show bibtexparser | head -n 3
+        python -m pip show bibtexparser
 
         make html SPHINXOPTS="-W --keep-going" > "$RUNNER_TEMP/sphinx.log" 2>&1 ||
         { tail -60 "$RUNNER_TEMP/sphinx.log"; exit 1; }
@@ -86,11 +86,11 @@ jobs:
 
         cd docs
 
-        python -m pip show bibtexparser | head -n 3
+        python -m pip show bibtexparser
 
         python -m pip install -q ''bibtexparser<2''
 
-        python -m pip show bibtexparser | head -n 3
+        python -m pip show bibtexparser
 
         make html SPHINXOPTS="-W --keep-going" > "$RUNNER_TEMP/sphinx.log" 2>&1 ||
         { tail -60 "$RUNNER_TEMP/sphinx.log"; exit 1; }
@@ -134,11 +134,11 @@ jobs:
 
         cd docs
 
-        python -m pip show bibtexparser | head -n 3
+        python -m pip show bibtexparser
 
         python -m pip install -q ''bibtexparser<2''
 
-        python -m pip show bibtexparser | head -n 3
+        python -m pip show bibtexparser
 
         make html SPHINXOPTS="-W --keep-going" > "$RUNNER_TEMP/sphinx.log" 2>&1 ||
         { tail -60 "$RUNNER_TEMP/sphinx.log"; exit 1; }
