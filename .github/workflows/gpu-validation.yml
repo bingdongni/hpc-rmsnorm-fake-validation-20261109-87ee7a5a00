@@ -1,45 +1,54 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate mintrace527 on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: mintrace527
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bingdongni/hierarchicalforecast
+        ref: 55918f663d0bd9674f2b8d49094ded491cbf6416
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.11'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo ZGlmZiAtLWdpdCBhL2hpZXJhcmNoaWNhbGZvcmVjYXN0L21ldGhvZHMucHkgYi9oaWVyYXJjaGljYWxmb3JlY2FzdC9tZXRob2RzLnB5CmluZGV4IDQwNzQ3MWEuLmZlYTVhNTAgMTAwNjQ0Ci0tLSBhL2hpZXJhcmNoaWNhbGZvcmVjYXN0L21ldGhvZHMucHkKKysrIGIvaGllcmFyY2hpY2FsZm9yZWNhc3QvbWV0aG9kcy5weQpAQCAtMTc0MCw3ICsxNzQwLDcgQEAgY2xhc3MgTWluVHJhY2VTcGFyc2UoTWluVHJhY2UpOgogICAgICAgICBBID0gc3BhcnNlLmxpbmFsZy5MaW5lYXJPcGVyYXRvcigKICAgICAgICAgICAgIChuX2JvdHRvbSwgbl9ib3R0b20pLCBtYXR2ZWM9bGFtYmRhIHY6IFIgQCAoUyBAIHYpLCBkdHlwZT1SLmR0eXBlCiAgICAgICAgICkKLSAgICAgICAgZGlhZ29uYWwgPSBucC5hc2FycmF5KFMucG93ZXIoMikuVCBAIHByZWNpc2lvbikucmF2ZWwoKQorICAgICAgICBkaWFnb25hbCA9IG5wLmFzYXJyYXkoUi5tdWx0aXBseShTLlQpLnN1bShheGlzPTEpKS5yYXZlbCgpCiAgICAgICAgIGlmIG5wLmFueShkaWFnb25hbCA8PSAwKToKICAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoIlRoZSBzdW1taW5nIG1hdHJpeCBoYXMgYW4gZW1wdHkgYm90dG9tLWxldmVsIGNvbHVtbi4iKQogICAgICAgICBpbnZfZGlhZ29uYWwgPSBucC5yZWNpcHJvY2FsKGRpYWdvbmFsKQpkaWZmIC0tZ2l0IGEvdGVzdHMvdGVzdF9taW50cmFjZV9zcGFyc2UucHkgYi90ZXN0cy90ZXN0X21pbnRyYWNlX3NwYXJzZS5weQppbmRleCA5OGZkNGJkLi4wMWZmOWQxIDEwMDY0NAotLS0gYS90ZXN0cy90ZXN0X21pbnRyYWNlX3NwYXJzZS5weQorKysgYi90ZXN0cy90ZXN0X21pbnRyYWNlX3NwYXJzZS5weQpAQCAtMzQsNiArMzQsMTQgQEAgZGVmIHRlc3RfbWludHJhY2Vfc3BhcnNlX21hdGNoZXNfd2VpZ2h0ZWRfbGVhc3Rfc3F1YXJlc19hdF9zbWFsbF9zY2FsZXMobWV0aG9kKToKICAgICBucC50ZXN0aW5nLmFzc2VydF9hbGxjbG9zZShyZXN1bHRbOiwgMTpdLCAoc3VtbWluZyBAIGJvdHRvbSlbOiwgMTpdLCBhdG9sPTFlLTgpCiAKIAorZGVmIHRlc3RfbWludHJhY2Vfc3BhcnNlX3dlaWdodGVkX2ludGVnZXJfc3VtbWluZ19tYXRyaXgoKToKKyAgICAjIFNxdWFyaW5nIHRoZSBmaXJzdCB3ZWlnaHQgaW4gaW50OCB3b3VsZCBvdmVyZmxvdy4KKyAgICBzdW1taW5nID0gc3BhcnNlLmNzcl9tYXRyaXgoW1syMF0sIFsxXV0sIGR0eXBlPW5wLmludDgpCisgICAgeV9oYXQgPSBucC5hcnJheShbWzEuMF0sIFsyLjBdXSkKKyAgICByZXN1bHQgPSBNaW5UcmFjZVNwYXJzZSgib2xzIikuZml0X3ByZWRpY3Qoc3VtbWluZywgeV9oYXQpWyJtZWFuIl0KKyAgICBucC50ZXN0aW5nLmFzc2VydF9hbGxjbG9zZShyZXN1bHQsIG5wLmFycmF5KFtbMjAuMF0sIFsxLjBdXSkgKiAoMjIgLyA0MDEpKQorCisKIGRlZiB0ZXN0X21pbnRyYWNlX3NwYXJzZV9yZXBvcnRzX2ZhaWxlZF9zb2x2ZXMobW9ua2V5cGF0Y2gpOgogICAgIGRlZiBkaWRfbm90X2NvbnZlcmdlKG9wZXJhdG9yLCByaHMsICoqa3dhcmdzKToKICAgICAgICAgcmV0dXJuIG5wLnplcm9zX2xpa2UocmhzKSwgNQo=
+        | base64 -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: "set -euo pipefail\nexport CMAKE_BUILD_PARALLEL_LEVEL=2\ngit submodule\
+        \ update --init --depth 1 external_libs/eigen\npython -m pip install -e .\
+        \ pytest pytest-cov datasetsforecast 'polars<=1.32.0' ruff\ncp hierarchicalforecast/methods.py\
+        \ \"$RUNNER_TEMP/after.py\"\ngit show HEAD:hierarchicalforecast/methods.py\
+        \ > hierarchicalforecast/methods.py\nif python -m pytest -q -o addopts=''\
+        \ tests/test_mintrace_sparse.py -k weighted_integer > \"$RUNNER_TEMP/before.log\"\
+        \ 2>&1; then exit 1; fi\ntail -15 \"$RUNNER_TEMP/before.log\"\ngrep -F 'empty\
+        \ bottom-level column' \"$RUNNER_TEMP/before.log\"\ncp \"$RUNNER_TEMP/after.py\"\
+        \ hierarchicalforecast/methods.py\nruff check --no-fix hierarchicalforecast/methods.py\
+        \ tests/test_mintrace_sparse.py\nruff format --check tests/test_mintrace_sparse.py\n\
+        python -m pytest -q -o addopts='' tests/test_mintrace_sparse.py tests/test_methods.py\
+        \ tests/test_core.py\npython - <<'PY'\nimport numpy as np\nfrom scipy import\
+        \ sparse\nfrom hierarchicalforecast.methods import MinTraceSparse\nfor dtype\
+        \ in (np.int8,np.int16,np.int32,np.float32,np.float64):\n    for method in\
+        \ ('ols','wls_struct','wls_var'):\n        s=np.array([[20,2],[3,18],[1,0],[0,1]],dtype=dtype)\n\
+        \        a=s.astype(float)\n        y=np.array([[4.,-3.],[2.,1.],[3.,0.],[5.,2.]])\n\
+        \        ins=np.random.default_rng(527).normal(size=(4,24))\n        var={'ols':np.ones(4),'wls_struct':a.sum(axis=1),'wls_var':ins.var(axis=1,ddof=1)}[method]\n\
+        \        w=np.sqrt(var)[:,None]\n        ref=a@np.linalg.lstsq(a/w,y/w,rcond=None)[0]\n\
+        \        result=MinTraceSparse(method).fit_predict(sparse.csr_matrix(s),y,y_insample=ins,y_hat_insample=np.zeros_like(ins))['mean']\n\
+        \        np.testing.assert_allclose(result,ref,atol=1e-8)\nprint('RESULT 15\
+        \ weighted cases matched dense least squares')\nPY\n"
