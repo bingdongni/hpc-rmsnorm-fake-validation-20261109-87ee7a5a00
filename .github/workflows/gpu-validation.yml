@@ -1,45 +1,52 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate xt430 on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: xt430
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lucidrains/x-transformers
+        ref: 275e2b364db8717410555c04a6da49cc927a6c43
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo H4sIAAlRKmsC/51W33PiNhB+56/QTB+wD+PEhKQhc7lJ+3596lunoxHWGhSMDJJMctfp/95dycY2IaF3HsbGu9pf335aWaqiYNPpSjkmrhxYZ/2dv3JnhLZFZbZgbLr7xpYfqkdKS3hls7mE/PY2TWez+Sy7m7Ps+vpuPh9Np9ML/keTyeRSjKcnNp1nyR2b4H22YPguoWAvyq25BZAR3eKHEWsvA642mimtwYz6EsyyMsJVKB1NnnbCiG003tdgvvES9DhhUZaw2zjulFtwRuWkGcvK4XNczugutFO7SoqSXrZKb6oXu1FjMqXcfCUrU9U7kFw4B7i80nwrXL4Gyw3sQDhUbQ7RMXzCQjCsZEI5ezPJHtlv/k8UpHStQUiLirukk+WitqJE4Z+mhp5cSMm/g6kw1FtlOeNSWSd0DqgM4RE2LPa0yvi8FT+u6OwfH/uGwSwOjz2uQvTzdYotljqaJVgD6yFwn2Cr9rUyCNLKCNmk3Jhv3prjb3HJ7PCe2fzjaC/CrAhmqXIXbYUdhic3i5h9YdfpLbaupQDPa3MQyDZCFFVMFX1gOqowKC2wPypN8ULEqnYJwu8AqS8VEgRdBBZE+4RtEnZI2KdPIa8mSXjdQY5MokoKMBA62TNKA9eI2DcJw3sWo5+z0hPXoVRistKrVFgLxvG8rCxEPtE29OXl/ZLS/YZbtVWlMMopsL3ET1WN46YzvQ7yUm18Es0KnBWsWmLAAwHxguQDSTT+rnZRMBO1q8hPSreQfgspFk5CfJxb2uF7ur7dppegOsmLmu3HV7NKlKXnnuWF0spB5LAF4Npxhn20lSEW4lRUWixL4H40AUJq28VEMmWVDpuykSbsayXrEuLAtCAMXkNshrGxQNzK6MiXGzOEt6lG2TahoEppdeyxdgRuk1k8kv2zZDi9rwIRwznynqo5Qxbz++L+15s0vZGL2Wx2PzxD3jUO58e7ajo7FneLZMEm9MjmdHrkJQLQjtUGpN7x4RFCHFpsiBF8KfINLo8Z1j9e7QXfVpKX4htyaUxwWCiLtEDHa17o0CLE5ugvphOnfWkPBj+SM/aZbQ48zPTPzWyn8LpyrDf06eqCUBrK8mVZ5RvuZxMKvLo/08/Iuok9dI1Lm3LPjDJfta63vNamcs3JRaOv8+F53V5Ix2NJOPWyE3BpGxGj610JkQFhsHcrJBqeOEvEA89pNv3ClvRn3GNc5LdfPJq2fqDsBzrFTgunDsCxV72d+rFJ1NlQxV2f4o8r8LM0pL85rLsCIkPvsS8EBx1ahHhXV8ccztTHuli/sDXmVgIrStwixw8J9jv1/Su23RM8u57d0OcRPu+T7Pp/UhxHLSaEM/fICA51XioJQtMc9gOvR2EP3SmdzvqcotNmDbf7WhiQjbNhHzp8H4ZkbBX0vdDxY+8BRkwRUdVCjG/0gvCucfER1ZN949MCHJA1ftMdjRK0X7PnoavncdLFHybdueqSwnefVmN87LvP8Xk8wM+eh6vJqxgv27T+wTqClMP+3+Czza3pSmh8drPwjc/mP9D4A9/hmatekW08rzRxCrM4/JWmacIeWt3D30krC6IHkp14EmUNjTeOk/BtMc/vF0M9Q0brXjbhXzwM8tN+m9p6Zf4wAcnPoN0kGNDw+ZQ7H9BwUEnHmbM0lD0ahqCHs9661PxXTUfuIRPlBSb+LMg+LTb6D/RitEJQDgAA
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: "set -euo pipefail\npython -m pip install -q uv\nuv pip install --system\
+        \ torch --index-url https://download.pytorch.org/whl/cpu\nuv pip install --system\
+        \ -e . pytest\npython - <<'PY'\nfrom pathlib import Path\nimport sys\n\nfrom\
+        \ x_transformers.attend import Attend\nfrom torch.nn.attention.flex_attention\
+        \ import create_block_mask\nimport torch\ntorch.manual_seed(5)\ndef causal(b,h,i,j):\n\
+        \    return i>=j\nwith torch.no_grad():\n for mode in ['block','flash','l2','plain']:\n\
+        \    q=torch.randn(1,6,16,16)\n    k,v=torch.randn(2,1,2,16,16)\n    att=Attend(causal=False,flash=mode=='flash',l2_distance=mode=='l2').eval()\n\
+        \    mask=create_block_mask(causal,1,6,16,16,device='cpu') if mode=='block'\
+        \ else None\n    actual=att(q,k,v,mask=mask)[0]\n    reference=att(q,k.repeat(1,3,1,1),v.repeat(1,3,1,1),mask=mask)[0]\n\
+        \    torch.testing.assert_close(actual,reference)\n    print(mode,actual.shape,(actual-reference).abs().max().item())\n\
+        \n\n\nfrom torch.nn import functional as F\ndef native(q,k,v,gqa_mod_layout=False,causal=False):\n\
+        \    assert gqa_mod_layout and q.shape[1]==6 and k.shape[1]==v.shape[1]==2\n\
+        \    return F.scaled_dot_product_attention(q,k.repeat(1,3,1,1),v.repeat(1,3,1,1),is_causal=causal)\n\
+        q=torch.randn(1,6,8,16)\nk,v=torch.randn(2,1,2,8,16)\ntorch.testing.assert_close(Attend(heads=6,flash_fn=native)(q,k,v)[0],Attend(heads=6)(q,k,v)[0])\n\
+        print('RESULT native modulo GQA backend received two KV heads')\nPY\npython\
+        \ -m pytest -q -o addopts= tests/test_x_transformers.py -k \"grouped_attention\
+        \ or grouped_query or multi_query or hyperbolic or minkowski or euclidean\
+        \ or flex_attention or unrotated or custom_flash_fn or gqa or kv_cache or\
+        \ l2_distance\"\n"
