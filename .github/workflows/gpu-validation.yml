@@ -25,20 +25,40 @@ jobs:
       shell: bash
       run: 'set -euo pipefail
 
-        echo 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
+        echo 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
         | base64 -d | gzip -d | git apply -
 
         git diff --check'
     - name: Run regression tests
       shell: bash
-      run: 'set -euo pipefail
-
-        python -m pip install -q uv
-
-        uv sync --frozen --extra dev
-
-        uv run --python 3.12 ruff check src/
-
-        uv run --python 3.12 pytest -q tests/unit/orchestrator/test_dyca.py
-
-        '
+      run: "set -euo pipefail\npython -m pip install -q uv\nuv sync --frozen --extra\
+        \ dev\nuv run --python 3.12 ruff check src/\nuv run --python 3.12 pytest -q\
+        \ tests/unit/orchestrator/test_dyca.py\nuv run --python 3.12 python - <<'PY'\n\
+        import itertools,json,sys,random,asyncio,types\nfrom unittest.mock import\
+        \ patch\nfrom pathlib import Path\nfrom collections import Counter\nimport\
+        \ numpy as np\nfrom llm4ad.orchestrator.dyca import ClusterUnit,DyCAConfig,DyCAOrchestrator\n\
+        from llm4ad.planner.base import Algorithm,InsightType\nfrom llm4ad.orchestrator.clustering_utils\
+        \ import set_instance_scores\nd=Path(\"examples/applications/tsp_benchmark_python\"\
+        )\nsys.path.insert(0,str(d))\nfrom tsp_evaluator import PythonTSPEvaluator\n\
+        ev=PythonTSPEvaluator()\ncfg=DyCAConfig(max_generations=2,population_size=6,specialist_parent_selection=\"\
+        epsilon_lexicase\")\nassert cfg.model_dump()['specialist_parent_selection']=='epsilon_lexicase'\n\
+        files=sorted((d/'data/diverse').glob('*.json'))\nassert len(files)==18\ndef\
+        \ score(p,start):\n nodes=np.asarray(json.loads(p.read_text())['nodes'])\n\
+        \ ds=np.linalg.norm(nodes[:,None]-nodes[None,:],axis=2)\n path=[start]; left=set(range(len(nodes)))-{start}\n\
+        \ while left:\n  path.append(min(left,key=lambda j:(ds[path[-1],j],j)));left.remove(path[-1])\n\
+        \ assert ev._validate_tour(len(nodes),path)[0]\n return -float(ev._calculate_tour_length(nodes,path))\n\
+        total=0\nfor group in sorted(set(f.stem.rsplit('_',1)[0] for f in files)):\n\
+        \ fs=[f for f in files if f.stem.rsplit('_',1)[0]==group]\n cols=[f.stem for\
+        \ f in fs]\n cu=ClusterUnit(cluster_id=0,instance_names=cols,max_size=6)\n\
+        \ scores=np.array([[score(f,i)for f in fs]for i in range(6)])\n assert scores.shape==(6,6)\n\
+        \ for i,row in enumerate(scores):\n  a=Algorithm(id=str(i),name=str(i),insight_type=InsightType.INITIAL,description='nearest\
+        \ neighbor')\n  a.set_evaluation_result(score=float(np.mean(row)))\n  set_instance_scores(a,dict(zip(cols,row.tolist())))\n\
+        \  assert cu.add_algorithm(a)\n ids=Counter()\n for order in itertools.permutations(range(len(cols))):\n\
+        \  remaining=np.arange(6)\n  for j in order:\n   z=scores[remaining,j]\n \
+        \  remaining=remaining[z >= z.max()-np.median(np.abs(z-np.median(z)))]\n \
+        \ with patch('random.shuffle',side_effect=lambda x:x.__setitem__(slice(None),[cols[j]\
+        \ for j in order])):\n   parent=cu.select_parent(strategy=cfg.specialist_parent_selection)\n\
+        \  assert int(parent.id) in remaining\n  ids[parent.id]+=1;total+=1\n print('TSP',group,'parent\
+        \ counts',dict(ids))\n assert cu.instance_names==cols\nassert total==2160\n\
+        print(total,'specialist selections checked against NumPy on',len(files),'TSP\
+        \ instances')\n\nPY\n"
