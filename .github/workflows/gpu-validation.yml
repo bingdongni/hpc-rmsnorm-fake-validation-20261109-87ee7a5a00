@@ -1,45 +1,56 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate dflash on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: dflash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: z-lab/dflash
+        ref: 1a3834c3bcadca24a3b996ef102ec8dd957514a0
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo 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
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        python -m pip install -q uv build twine
+
+        uv pip install --system torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+
+        uv pip install --system transformers==5.25.0 huggingface-hub==2.5.0
+
+        python -m unittest discover -s tests -v
+
+        python -m build
+
+        python -m twine check --strict dist/*
+
+        uv pip install --system dist/*.whl
+
+        cd "$(mktemp -d)"
+
+        dflash generate --help | grep max-draft-tokens
+
+        dflash benchmark --help | grep max-draft-tokens
+
+        '
