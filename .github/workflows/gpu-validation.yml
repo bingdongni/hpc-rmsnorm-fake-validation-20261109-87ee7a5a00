@@ -1,45 +1,44 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate molt on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: molt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hustvl/MoLT
+        ref: 2f450de6b67e1b046894fc26dd5d8a9e19eb57d9
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo H4sIACf8LWsC/+VZ3XPbNhJ/11+xp7yQRwrRh60kymkmaZv2oXGTSZy+eDw0RIISTiTBgqRiZ/rH3y5ASqSkqspHe3Nz8gwlAovFfu8PcCTjGAaDpSyBP054tqz4UgQlL9bF4+8S/tPb68fvXr384epVcPXm9TVLI1icRdaTWSTuYTx5Ek7FlLHLBR8KEcFoOJxeXPQGg8GZ+/U8zzt3zxcvYPDkmT8FD5+jS8D365UALZayKDUvpcog46kogGsBd4NBqiKRBDQEqUrKQN/5x4bXGxznWYRzPXibcJmBISmgKpBPVqVBwh+ELu6ew4fBlXp9TROFnRFZiLS6obB8aCISnQnWg18UZOIjJFwvxaAIeSIAxZaZzJaoRCjzWvKiyvNEigiX9LxHj+C6IUpFqvRDz+t570UJd+FKhOtcyawMEqVyfBTF/FpX4g7QEnck6Pcqi+US3zXcfWgPlIq2VGlelaLnlWjGjQr5okLhHiDX6t8iNPYkdUKNjAciK7XKH0DFgDsKnYpI8lIAbV1AVGmUsOcteLj+yHXE0DWyIP0i1EplAsQ9vsBK8KjNPxf6kB3ESve8RBQFFHyDYcWReGMdbG3AjOdjmfEEV2B4Fz6xGpjVZAcyJYoeY1CSSD0vV4kMH4x9qyxcYbyJyHKJRMyrpAQUV8Uxg/eoSCIsq61/iJnMYqHR32iwCF2pSth5AMiEpBxD9wA67QdyP60skCiqUBn0JvwOd0uRCQxW4TQTc8aYe4dTbzX6o8Qfr3i4goYuQl+tRYbD7zEulKaROjx/70V/nt+LhAfLvHxMoc7Qf4vz6JoMvxxP4jBm7OkwGj2N4nMyfJ/TqRTfp6UcH4380QQ8+hpTksdoFygfcrKmTMkE8Boz3oc3OYUET3rNcKl0uOrZBaH6LUez1DPfm7d6ypA1M1nWG+xGWZY1EzHGieUPvIAfyX0yhiDIMZ5Ij2DWGwB+zGJWBaRCsxZT7aVPz+vvEhWufXh39f4XpVMfAp7nIouw6ODvxsf4s86JwMY3Tve8b8fclIdcY4oZjY5uB63tSonRVe9myysWMhN0PcDAE23N/0rF/169T6qNfxSbE9N/Jk/9JxSZYcKxRu3qqmPDzJ1ZrqZzUHmcUY2DOYx342LDk6OTkSgx/a3oTfmawUKpBGmoulv7HCv+W7IfOTrJsttOBh+FXK5KJKLkuYkTxctbpI2lSCKnLoJBjKUWDTNPeLqI+AxuRmzow5gNb13L7xH8/OsMWxlW9EIkaMoCxEZg03hN9fLnX8H0OwbvYIVZkym4MpammV3ZL1hLuPWm7pGzbULfGBFRt1uSkDazheEZloQRVgb73XGAk2XsSlE9bazffMwmqiqx1fn4gn0Xt0S2KH7MggKtvXa6K+hzjw1FFdJIiz+12AQtRvP9gS2JZT/vvLld9lhFSsIAaDpZmD5izIk9WsN8XjfUAYzqLOvqQr2uET5JA2o5TkuOm5mPdprd0iZomzIwzSNQWfJgMrdtDZeZIHDcw32Oi3hEIBOKgkKOGZgQ1DDBsZLiDrwsReZgEI1cv2HKtChWPBfOAAePMz36kctMaRGY1jQfjHzM0qgyETXvF1Xad4/zsoCA2SLhoLiPwWnU+8cc7eUyXO24DMMpzYNUZs7IdW2eHVrftwrvFxfnkJ4+bUf58IWe2hrOP75JGC/ZsYJgYIuRoANkNPxrF2VH9ESJUMWO471z7LoX5xlCvnaOoNHaocpspXNcsx9qcKzyHQbtQS7ZPK5Lyewwk/dTFcXYl+xzcJTtSecgqS1ljaUuhtNni2dDxiYXo+EkHn8OltrxOgdN7ahN2XxKPWtU96yvg0pwFlTyWlSmq7ais1mzGzmGrM5EI6TedEzqTSftlvzh/6wnmyQFniRQn0dtG7Yn2LozPzcACi2IRzKciVWSqI/dtv2lfXk6NBGGnhhPyAkoOQTYBoTTbaN4SCp54wktykpn4DzAPzECC/DqgAmxJTkDTYbBginiEvtGJFOs9y5SFjJzWamcexbhkYBKDp2SzYb7BdmW3JWMIpHtKuju3OvWZa3f77+hqlvuHSlB4CE9F2aceCOoaZaC4BqP6LqNaTBkYHv8RZ6WebeT7hXT2gSmiVs5tz3Zt+b1LDHpV2/l3LstDltAYHjc71r6luIR2OLQXCvgmXolY3OurJsxvMwwbEqpBRohxXqCcwteYt4ThPsktDKVnu14fm3H976yy+8b0OAntLTe+ce2jW2/PqfjN8buMKJ+aeNSFsFS8wj15YtERI576MhdAXBqb+3iDzMx0IKMxbNybqpBrUi9uPFvHQgkTc9m0vZ041Avk6oinSqtkVmTTDKGZm4XZ7Avnl1jcvZy/ISO197lxbSDpT+cBtP1xQZGft1MM0L/FD5UU+pi4kOhoMow4ITeyEJE3Sue+masgJBjxuA5Yi1RwYh9KUo+CCBrwQYl19s5GIEyqnjid5FVqzztwbD53rt7Lh43L7tCFGA4p41bvxXo3qY1hs1G0iXb/U3pjW6Blw2Xm/L2OdQ3VSbngaOcoaKIlqlgxxlbfes7tL8J139jhN9R4b+G9U9Fwf8moD+CpL8poDca1riiLbsVa3YOSi9FURbmaSCwvYVHM53C6yfW1Mh9Gj0dx9MnjE2Hk/EIMc4ZyP0U11MY/tQ6ewM18Sfg0df4sgFbDXlz+UXxllILF0UQV0lCsRvL+1YIF84adTu8K7FRX5RUqOf2opkRYwTduU2serb2G2JTrKlb0u3tdm4us324wFAXaU6DlRZzrBfbe+8+8u03bNDDzamEid+QpWM5+yDuc2yLIrId0XuRP5C2LOV6zXKueSpKLT8Jp08K9X246Wt89tcbelZ9BMkn1tgQpVUE432L0mnJ1qrH0tDYzq+PBQ0OMAYgQ/C1sMeTDlk3DeZ20N+dR+aTP8ZFBweGOZ4BfBgyOgbc1gkvI0oea0HEGBGhEDT3BIuoM/bhsqlyTTX8A1pkw0wR75LfDAnyD0Z2sPHJ1u+x0oR7AwwyERmFHGS0LXNudxkzeLIByw1aJXRFYt3kjH7Sf4Egh+a/cY3fEDg47m3L5IwQqoFm2HipX2OlzYT5R5jbJgvNcfB4WW2f4vYi+jzNrCkpYChVbTQHIfIWdRyzJrVaNqCBz1hfCyu6TLajn8Gp6LIomrUtggPvGG/4xknkk08ydw79YueLNjQ+IY/1s13j9v4DbGDkUaweAAA=
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        cd language_tasks/BlaGPT
+
+        python -m pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+
+        python -m pip install -q coqpit==0.0.17 numpy pytest
+
+        python -m pytest -o addopts= -q tests/test_molt_decoding.py
+
+        '
