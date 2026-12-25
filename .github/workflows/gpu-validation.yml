@@ -1,45 +1,47 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate oe on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: oe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: algorithmicsuperintelligence/openevolve
+        ref: 860deb136900a4b335a2857a90030627cd69304b
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo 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
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: "set -euo pipefail\npython -m pip install -q -e '.[dev]'\nexport OPENAI_API_KEY=test\n\
+        python - <<'PY'\nfrom random import Random\nfrom types import SimpleNamespace\n\
+        from openevolve.population import pareto_inspirations\npick=pareto_inspirations(maximize=\"\
+        quality\", minimize=\"cost\")\nr = Random(197)\nfor size in range(1, 101):\n\
+        \    for _ in range(10):\n        rows={str(i):(r.randrange(-9,10),r.randrange(8))\
+        \ for i in range(size)}\n        p={i:SimpleNamespace(metrics=dict(quality=q,cost=c))for\
+        \ i,(q,c) in rows.items()}\n        snapshot=SimpleNamespace(islands=[frozenset(rows)],programs=p)\n\
+        \        choices=pick(snapshot,SimpleNamespace(id=\"seed\"),0,size)\n    \
+        \    front = sorted({(q,c) for q,c in rows.values() if not any(a>=q and b<=c\
+        \ and (a,b)!=(q,c) for a,b in rows.values())},reverse=True)\n        assert\
+        \ choices==[min(i for i in rows if rows[i]==row)for row in front]\nprint('1000\
+        \ random populations agree with pairwise dominance')\nPY\npython -m unittest\
+        \ discover tests > \"$RUNNER_TEMP/results.log\" 2>&1 || { tail -n 65 \"$RUNNER_TEMP/results.log\"\
+        ; exit 1; }\ngrep -E '^Ran [0-9]+ tests|^OK' \"$RUNNER_TEMP/results.log\"\n"
