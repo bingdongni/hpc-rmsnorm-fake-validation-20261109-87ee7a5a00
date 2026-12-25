@@ -1,45 +1,43 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate fci286 on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: fci286
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: py-why/causal-learn
+        ref: 8510da9ae23c3f94513798736c61a5b86aa71015
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.11'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo H4sIACb7LWsC/7VWYW/bNhD97l9xwL5ICK3YiePERlN0ddIiwLAOWdLEMQyBls4SN5nURDptNuy/70jJjuQkS9ymAizKR/Ld8e49krGYz6HdToQBvhvxpeZZhryQu5reUbo7UlKbggtp3nON8e6H0VmQ38Hs5WNbQsb4FQ7248P9AQYBP9ofRLMOdDudfq/Xarfb23hu7ezsbOX93Ttodzt7B6zbgR33cQhki3EOBS7ULb6/+01pLWYZnmjMvaTgeTqEj7ZhYGPPkV4ywtCgNuECTariIYzOLhjwLE/5EOaZasHqyWtocAwJmga+VDGGnIFrZwyS0lG7699DJChp5gnmJh2lSkT4ESUW3KjCy1B6dQ8+gwcmQmq1V1iRA3CByEDiV+P5951fUpHhaojQFJSBX5XE4f0Q+6hCJEKGa6jyoznmMT87q865KjZAhARhsPBWo5nz6w9bdUwQc7e6xlQf3sDexjgXgJJGyCU2eygfGg2FZZZ5ht6knqiJY+bURVeSlKJq+Jr6FX96e6x7aPmzP2Dd3o8lkFv4epqNPQ9vebZEeFuOf5Cj2uhHEuMCCspYQ4wT9OzLb5avylVIydIT75rB2J+SZ/rrUWLj39GELkW1ov7vtJVpzOD6KaQHkc4K5H8SeetrK6O3xSVp61r8Gyt9iexmlez447J7bek9K78tJPhSGT4rxe+R47aSfFqWryjNfp85ZfY7P3pn/wZxvkigW4n0O4T6umJtCLYV1+8RNp1694Le6+vCpqm6Fcxn0VHc6wXBYD7gvU7UvBU8mFQe/g/MjggHXdYnHlDTHVgeRBnXGqpR3lIKY+cF1jCiC8ImtzVm84BmYGFO/1ryrKRLQPtISIXLFd0rvIi0GhM3SPmnlS0YnZ2Pfjn1twejTcjhPQpWFs9S2VFzJY0wtsWKVJaJmNRq3dA61oX+Ca6ByxjGtqacdi2ERNzSjvbPJYPPDG7+DeAT8R1MiqIAyzC75ZSsi1kTqP0WRvCmTWA0ZCl1KjCLMQ7gwvm4Al4gZOSDVBCpxUJJsLcy1ME9Dgnpiuh0yOCoeRmgeG6IbAxGDE5cbGOr8InXYdBlsMdgn0GPwQGDPiXI6zkDmcv+PvX402GT4jFP7NYtnMC9iUfOL+3cC8tqaq/IT9WObXtT9d84++NyqR7vsprzucKykdt2XLUnTjkbmqvOmJCimkfCk3nwNxZKe16XVnHo07w4rAollGRgiiVVmCfH9GOgU/UlzAuVFKj18QeeEWeb+PYs03abX5PLWTZ3+xoZHUpFRqFDHv/BI6pfaJQ7IPXkeloekXoynvpP4zxJ6k2U0bRO75/Pzz9dfTPq+BnUUoJrzWixoGPFbe0rodSoYjgljiqCi9zceTrlOR5b8vX8mpRXBanRym/9B6oULB4yDQAA
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        python -m pip install -q -e . pytest
+
+        cd tests
+
+        python -m pytest -q TestFCI.py TestDAG2PAG.py -k "possible_dsep or tier_knowledge
+        or forbidden or required_edge or DAG2PAG"
+
+        '
