@@ -1,45 +1,64 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate browser on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Tencent/BrowserSkill
+        ref: 672d72a89d9d93f230b383cd011ab1c052dc8b10
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo H4sIAKLLN2sC/8Vc7XcTx7n/7r9iEGmRYmkt+Q0jYxMwTkIvYI7tth9cH2u1O7L2stpVd1c2Dvgck4S3gCFNCEkKSaCFwE0KJDdpasAJf0y9kv0p/8J9npnZV62Mm6S9OT1Ymp15Xn/Py8ysqmqVCsnl5jWHyD1jrx88/tr40YnXpJpKypGvXZqh0lNkSBmkAxWlLEl7h2hBpcpeUsjnB/v7u3K5XIxCV3d3d5zKK6+QXG9/dpB0w79DBL6q1KFWTTOoTRarmlIlC9SyNdOwiSIbRDENgyqO1EW6yO7du8mr2imqwpfuHJko29RakB0216J2HeYR24EBhciGCkM6fF6gpGaqsk5UTdbNeTtLNEPRG6pmzJO6qRnAPOdYsmHXZYsaTlc3QZ6ODAJZIJHmVAmbJCuMFj6DaUAGWZyktA5U6o26Tcw6NahK5LIJ05wqFQzJgmZrZZ2CBjnyumypbFZJ0alsNOqvmkrDLhF5HvjZDqnI8I8hL2jzTC3Gw5GteeoQh8Jac9EgIAmYyjaJomvKSVTDtEgd9Lfx8zjKSmCpRwXGdM04aRPDJLppzMPTiqzbVF+Cv5ouVCxpRr3hzAmp5vAJVUskXbKUkb5SBjxDDVICDdFuv7X0EjItqSB9DawxSVFJ0wBFdIvK6hKR1QXZUNAcDrOFIEwcrUbNhoOrcXjs8AmY4chKFckgFOAjrKppak4sYXYb02VLq2jwxHYsDdxsBr4HP1caNqhUJKXQ8JxSlUFbUMIwF2FO3bQcm5RSyLYuz4NI/DkBsyncYXajXteRSYhMqkTQM6AUMStsVoSJRf/Y0CzkUgMHANksIsQGqzDC8zrNNezYGg1mWxSHPamcqjBTWK1F2fbN6dNkzkIomoYMoCJVwKYNbirbJwlOLfWU6CkHwVrKklIu1zAgmpjl4HsFQAKuxrn2kqGUMhzEDYNDDGGJzxiWSowVugqohMQqwXQVMFTia0qAfoDhEg8lGzBvQRQCthyTJFAV8HyFHi8RugCQkiv4vYJRAGG6QG3mbhbkfFkVBq0SIJehe2xqipSKYgxl/w18r5lgS4qES0S1zDqLEsATkCzTimlRIgMHXTcXc4DAQP0iWAx5YoiVQS2ICZC9x6I5FuvcC+kSCg7a099DAjQXecBmwJZmjZQAQqpOX+fyQEhyWQC4CxRwgzEHMY34wIgsy8rJecsE+4FtkRbPReA2G2XAjEErckN3uNLEpo4DLuZz0aClvoF8DTwDHxU2oy8P3/nsnMbyEtc7SzyhOV1OD7KhguCxTHBEyTFNXVJMyFqW7NA0WuQMJs+GnSlxXFDAHIoe2I4DD5OtjkIz2pyqiZma08IsCQYFT6rJpeWNam7seLzAeIOizJQrVB2QqSJJg7LcW+gtdCwz/sJ4sfEfsJKTZyUnn92LJWfs6BHivneleel/3K8/cK893nh2z7143r34pXvtT+7aWz+uX9l863v33c83n3/avHqvdf1rd/Xa5qNH7rl199GT5sp99/w37qM//3PlzebNb5s3vvJq08bzR+7dVV6cNu+/6T7+rPXs/eant5oP/9q6A4/ebr17fuuTj5srZ5sXb7RurrmPnwCZje9XW39+u/ngDozDyObjT5p3zoMI7pVzzct/A4buxw821lZBkOb175pXLmy9d3Hj6eWNZ99tfH/ePX9u660Hzav38euzVVTl6d2Np+8hwbfOuef/jnSefLfx/JPWBx/7xDfW3mneeAJz3PUn7oWnWyuXtu48AW0w9Daf39xYW2k+vOe+c9u9+TReqFDk519urXzmPl7fvPjFxtrV1s1HzdsXtq6vNB+fbX35KSiBhC/eBc1+XP+z+/37zbVzoPfmd+eaH34H/9u8fC9aSMAWSZXE/cf/Nq8+AHFABZiy9cmnnASrGZyme/P21sdvtz5Zwbk3HrrrKz3Nm8+bq3/ZXLni3v1689t7sBZM555f3Xz8uPnOvQ5l7sf1i1srK2CJ1u2zpO/H9UvCFs2PrqLfrjwFcGys3WveXudebV5+r/Xsk63rHwNV0DG56rSufrX5w/tA9CfVHNAANAbzdio3zX/8o3X9gfvuFfTWO/dAmB/XbwL6cBCs8d3FzZUP0RGrHzT/dqe9/qAvmHbNa++27j6FJZt/+RJXffsE8OKufwD+3fj+OVAjSbXlnytno8UFvbh1YRWCIZRgUaJbD4JS0Xp4o/XBvY21y80Pb3PYNC/d37xzJVJ2NtauN299sbF+u63wgMwI59VvULC3P2+9+QTEdq995F65sfHksxaE4tV7XPLm9Sdoh7XPORewQ3INEn7mcRupN81L7wOcovUGgRqvN6jM5Uub126Bod13r4K68G/r2cOQFWDOQ7AsABLk2Prw0dZfPgLQtO4/2/r4bqyC8OXuta9aX3zoXvsrxCm68NoNWN58vtL89lkP2ph9ci9eAKAjcs8+d8+ttr68DIbZvP85ZLBIFQI0o9G+Or/17KPNR3ebb/7NPXur9QDzV+vhJfcHDKmtD78FGLirFzYvfOMXGciJm5+fb9284a6tbd4/m1RruNpInnl5m4JCmrc+Ay6Qh5pXznIZtq6fdR9+hIkNWF9a3brwTvP6DzxdoRlWr218fwt99/CHrTt/50Z133kAg+4jyAfvwghPq3whp4b+jBQduV63ewC0UMoAQj22pfSgmHbP3JxDbceem+sJQSyny0vQ9EtlC2oztSScIkFTU/5l6IjStldR9ip9ckWS9vX1V+SCWoiWtl+GF6+GvwwtVkCHYLfWDf/2F7CCYkPqwAbNhq3ICJnpIoSchi1HjRZJyuA9gF01F4/hziuVhR5GdapFMtifJfwpTAs/Zzu0InGsBiXL2Qi1g5NHDvLnUTqWqeNjvsnanoRdk3VdMI6TgpYgWSS2iNNrIw57xNP4D/E58F1nWFb+PODCv8ek5oNhVnwkxE+M1KEBRh/5zPjiJGH8fe9/RhyPXWeBErbZ/w+mIiTEP7QgESxJqEOoxFG3HUrCVLV5w8Reeqdohu2ufCykGREEtsGgx+JFWAR22xg4zpiPRri/EJHJ4Yt7BBl2REbO1zJkgBjfOBksxLh/wv1ddKE3mrwuDDl2XpKTF+WlHZHKhvFyqI0L31UMZAu9kBb7hrKFPsyLlYbB9kiw6zvlwO4prRRJ2lmqU7PCs2VmxmjUytSazRTZWQZsak+jxIS8DFKXzVM5W3sDRovw2YKNdg6GhskyqTo1PVs21SWYVYN+SjOKeRjnS2uyZsA4V+Wl01BOoKtRJPZ9eWFxGJpPFfvt4lD9lL+o3HAcE5epml2HzF8s66ZyclhQARq/GiZVqs1XnWJfL67z2JI8YXQ8okyOHJLcXZcNqgNJHxsV3MkPE4uRgYkOmBD+6LTiFOWGYw6DmiBGTXzxNeMQa6f30mlF8r6QAwdIijFILf8UFoT/51ktbC+hNw7yfACcCr35+qkUAVCBbRaqyLMmn8rx5QBryr+LpWzAYxHs/IuLVc2hw8K5KGfENW/kWI8A1h8myDwM3wNBIsWjE8fmPJhEqWXPq7vZyQCkgZDRYDNu6g1ki7bpzeeRFbPPYB615SoM5UPg2G1WKrZiQZvbmVBhAMwgCDHpBXJ6I4S8oEpAhWbYlLnMU3vfcNhUMQN4IYiGCA0z/Xfn8/kh9MgyBw4u5Unn178mbWbcDYw1lTKJIgblCFkWJuUKaBULUokfXZG4EKoGzmRr9vfYzpJOR/djWI5yKvtFtGnqSAqHU6PHMGb5gcr+Hv50lCeV3kJ2L+SUgYHsvp+VUtAI5cBoe/ar2gITwM9+o/t7YGx0T6Dv/pdOO/L8MpvGgi/FyGCpABIl/DuS8kaWYaPKwYcjfgYnZ86QdMj+uxSJd1gZlAKn5dizkRTm0hRy9zlEHrNz6tSeEA+vxnkTq5qqUiNECCYmWJz7OzV6gqWTuNFz6DKu92hpOACQn2cYhrg6aEZFNhbwbBYF0OUyBUk5Yf4gxZEykurPpwRQRlJ9eTQ2n+DbuzvEGL9EmI6MjIR6K8a4oRPuAF2zHagLKcKABp5qC1CMz0EEpyWACh+9KBtEWXRN0DLr7Mhh9IRpOaCgUjU1he7v0TWQt6F7soJdENxdARohnByo4xOQbXS5/qrAZhiCCOa+gX3ZQoF09+0byPbl+XUP5BWtTCX7pFY/UknvqlumAttyiRoL0qGp/5qbHp+anht7fXLi2HgmDRYAocSGJHI8zvcqqayXY/E/vivBw8eDdQ32JafJPCQYIuNelKQzZGQUH2bJHxvUWoqOz8CDWbI8HCZXMS0AMt/pED/avHrt/QcNBew16YKsN3Df6x9lSXghlM4ME39g0YLcn37p9G+mJo5L3ExaZSntx3UmsxyeruimDRYd5rXVK1Z4GCxhChnDdsYemZkd9kZZphLDXgndwTIW5y+kFtLYl5DZcYodm5tWes9upL8nI5kGa7VG6MhowFGqN+xqmkqaPW01bIeqmYiEHWny2N2TOSBBoRzHPH0U0E8NCg8Zmz1ZAoxCSrRzyuxIfB6dID+AZgyv+U456T29KgxUNF2fhFnpfDaf7c8DkqMUAdGmrk+b+Dyq1kunw98AoYlZhX3EcIxOJphyfWm3UR8BHGOkVUh6F5X40RuHkg3q8I4qS2ZY8Is8Mrsnk4mvJ4RKdYvVxcP8VgKhDFELmeVIrUahh3foCSgiMr+qTEf1Jl4lFl+yrG/ODJfiXDC7RGaG7YoJUWzbw5aIQ4TpBG4Kpi+DOKI2leKCoWUCNyQpfgpvktPx4bZITzGc1OqQb9UpTMTpF0mY8dmmMtk4/YzkmIdoWLTtLBrXIxFOCcrFdXhRLDOMpTOpuDC+meIEg4hPZVCl8T82ZD09M9uuDWnXhuWcTFey3Rm/+DNCwAS6nmZZnJecoX5onLr7+6Dy9P+7K45vhl27UPFJWskSBCF0jN0k9QcjBX8sakP4SJhPhI93sa0WS4FJtEILJP6yArXTqVc4f9IL2NkBjw4s0M7eowR+HuWMZJgwYo7xVyHSe0Q3lZrw9wW8jUrt2T6+QrjMdEBQIvsE1uHu7T/AVrR5sd5uZkGzAdBFbgS7ajqzLxIl2slldsg/FWnIUkl+DNr7HRM9WoBNqn2S3x+P4GYm9S+BMEH9ncEx3MTgf14ItKVB7wHuIg6ZJt7UdfBrLBCTLOQHWrxp83pF2I1DnxjNYfvLnO1omuWT/nwB7477BwvZwt5/fz7xHcAyLxgoZFwoaPAn1j6KeRkvZF+XF1hhppazlE4pptoOnh0l7zB+RBLHGj4bJ7bTspRQjLgPWHGEzAmOCIOuhi8WpHvSr9A/qN0ZkpgFeqAtnCnMdqpNHuVsOyChqdEMqqbb65po+LlVfXDwezpmm4TOoCYb8jy1su1PThMb38xi166wz3VOSeL7ERWlqhQD9ZcTlytqPetvadqndKzLvyx8dlb7Q034tvh5cSPAN/ZjmKV+rznVaXN+nrcz5GeVkNYXb7tfX3PXV9xz37AS8vPIudf+tHnnASMUuXasQ1oGPNg9C2aNXboF123iii24WtzxXHF92E8VVaYVim/GDCiV/n2V6PXhzunxK8Kdz2eHU4W97EUa+DPUF06G0ElSB2x3CBMuQOsork1lxe5a+E2Yl9FFgx7DEJ8o/zcOniaWaTpHIEh6swQowIcUv74gy9xR7A9iR3MkKkNumPEvHkL1dRZSrq7VNDCuTH5li7sHxyQ4YjfKDhQulCvYAASbJx76TDwI/ASF/NCfCTBsQIiA9BjeBYzUeRAcD+pTGN+KU4QYPlUk+SxZYv8uFtFf8KFaJEP5PFkGvbKJ1PqyhJ9ZHomQZthL4TPNcCbYySPpzSdRCceZxgwbHgnTDo+3X6iJ+cJgMSKBEIV85FFI+f48V78v7xuA6T+Yj2S0kAqz/qffnRAfvbzxM0AUXj8jSRKjsUuqUTw+tWdDmapXpCm2imMuncK3fRFVddaZQXFgb/6KN37l+PvGmsFf8MHky/Y1oWgIoU28JTwS85kW8UuSTzpewW7jl5BPCsInBeGTQeGT/nzgFN9mXFR8t9AXVCDKu0XEZwjKQCjvLDIG1UIhTvZfjDdusBBskHXo62kCnmVjQRSFjRGBXGxyf5a7ChGUUqqarqa2mz7gqy+iMjR5hwg+4KEvAJ9BF8kUBYRCzAMOE4BYh8YBt4Iyv38G64ElK5pV442lgBRTO/JGOkxBN4rr558Kxm2Bl4jUfwcYhcaJsvYmycpvCncsaG+ioH1C0N4BLmivELSQJGjo/BhltPEM2QfyjMCxp0iAlxkxkhXu8J7MhjroF0cO45gF8AX9VhR3PFOK7Vlvp1md0elDU2wBIggFk5nzhvYGKC0bSBKaQk1AT7zEnvTri+CnF8n45Ot/Sq5krMb5NR9J4c1pKsm/O6hU8UKSZPwZJsQsM3/nGlXoUKO4JUm46LBclONXkWyy5iwRYAnWwFe1+b0YAsw7neGWYiCId2GJpoy2Cdt3s15fmNi++g9Fv0r7K70VZWBIkvbtKyj5fZX+F/SrAYEODWowgW3P2eacv9et1bA0E7wcBXdGXJIleIAPDtHoIk6CT2btOOgODRh7lz8l9eA6OwVNJrfQ746M//7ExOT03Pjh18bnpieOjk8ePD42DjYrYCMqZp2YmDoyfWTi+PhhNKYXHF62iZRBaFdha7SUYr2Ft/rEb0/MTQLtqchy74Yv61fWlGhcU/OWpjISQoBXJyaPzU0ffC1KgL3ozJbBJgZiS2b82fFuePHkxMT03OGJsd8eGz8+3U4F3zrBhayf7bisXXxE+CIte3y9j0iBHdHmB/mtYH5vtjCInoNYQs/5t4uQDwzb81WaByg6kJwhRkPXs2ShXvR9mcGXZdiRDUI8ek2p2R4MxiBQNBX3qQj5ouf/yOJuvv/ECeIsHQ/v2NUFZAmnYRnsC9uO+BMjyYWf9rH84i9h99j+Gs0+bhqeUCcA2VNAUmE3gEguk7BMDARQk6qy7TH3LwuY5t1xSzZsarNr+Sm+99lee8EpwQDsJv8FEnQvY97qefllclyusV+mGTokU9FVYKtk98AuxiaqyX4a4//0D39fBg2KBVWB1zR2bmdL5OWerjZs6KZ50j6qnaSHGd1tFPKTHXu7AHMdtEg6VCV1Ega4uQUiBwCReUDkYK94kyvONbE7DW237ENLR1Ry4AAPg2NynVdgqQaf0ppDa/yaGT9Jmgr9I3yYDd1McmgcolVIm4iK40zWV3VzkRHKBkwAIVgmNaPhvWEkjuB6eshB3hEm9oP4c8oyxX0JJDyotdCNyKTWUKpgcwt/F8gcLoXrbdl0qsdChSK4YOIHq9AgBMPDXb4i/otPfBYDEcYtOXPGOwhWzAUy6k2Q2Hk0/kIimJDGGbiwbQ6w58jz27UQpdgT//Q/Hehy5gzpRDto9Q/snEewqNhBLXGlFTrA8i2D7yoy/3pzOY1l37UMnoP78E6rb+9Qtndg5+gMAsCp4m//TB0PNDtoMdwV2uixpi9I6fv5G0aj4m2EWGOLSGLoRP1yJJwbxW4qYuvIgyRfjgTi+hSJJxTeg3PamniFAJm1Zbkws+B2GyJkqtMPhPnvje2qzH4wyOQh7MUu3q/i/il4OU1ESVimiHqa/3oDsDzBfyAs4s8/PTAbDnsNLfitsATxW9XmMRGG+cMjg/rUxM8KqWE25qEzbRhMDTyNYL8wgsiGbMe5gVKmoMQ3gTwBkgpkFSlxjxJxZXeQmSI+29XJmRBYcWfujzgzyFsh2kH4RAsKL6V+/xRQjzznjVYGgBSiE2qrRKFqT/wZJJhUSzJ+zohcWXTEXygD840QoVC4vaU/xcA/J1p2Km/wB9uG7Rt+2Jqp+HuQxIbffygafqWi9Mv7+vZKUp88RPODfYMvaPgDAh0a/mAC5sIBbPgHIg0/y6qaPQld52HxPsNUlUKbiOMxF7OxSHvJ9nXxBALTgo2BuKmDDOkxJBR6eSiv9Ch0L9PmSWrAXtsb49/DGws2EFrPdyiiFx7Yh+97Qk8sfp0az+11i+LuOPR/dzDJDJLu8jzI4WUrZp0eZwcNIwRQ/zt2VWtDJcOzTtyRszeDs3iGxa9xp9nbQfYswZ9Ci8eJZYA3ZQf8Dp99988GSJH9KJxdqLH6gIAOCQCo9UjBR35wGzTb209kbWdbdvelxX4I39cSEokzjV2ZTHSzG1TbF60UZZdFrU4dgq8R5ofhz34SsZmkU2PeqcKT7u5QWffeQGT/lw0j0SUz2uxw1/8B+L0NDG9DAAA=
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check
+
+        git add -u
+
+        git add CHANGELOG.md CHANGELOG.zh-CN.md apps/extension/src/tools/__tests__/observation-layers.browser.test.ts
+        packages/vom/src/__tests__/layers.test.ts packages/vom/src/layers.ts packages/vom/src/render.ts
+
+        test "$(git write-tree)" = 206f94a7b888f05c5a7cacb25e39ec5b9a1bce40'
+    - name: Run regression tests
+      shell: bash
+      run: 'set -euo pipefail
+
+        set -euo pipefail
+
+        set -euo pipefail
+
+        pnpm install --frozen-lockfile
+
+        python3 scripts/check-changelog-sync.py
+
+        pnpm vom:test
+
+        export BSK_TEST_CHROME="$(command -v google-chrome || command -v chromium)"
+
+        test -n "$BSK_TEST_CHROME"
+
+        pnpm ext:test:browser -- apps/extension/src/tools/__tests__/observation-layers.browser.test.ts
+        apps/extension/src/tools/__tests__/visual-geometry.browser.test.ts
+
+        '
