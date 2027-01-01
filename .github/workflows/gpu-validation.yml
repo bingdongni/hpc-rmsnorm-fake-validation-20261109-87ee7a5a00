@@ -1,45 +1,74 @@
-name: RMSNorm fake output validation
-
-on:
-  workflow_dispatch:
-
+name: Validate hrm on Linux
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64, hpc-rmsnorm-gpu-87ee7a5a00]
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: powershell
+    name: hrm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
     env:
-      MASK_MACHINE: ${{ secrets.MASK_MACHINE }}
-      MASK_USER: ${{ secrets.MASK_USER }}
-      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      HPC_VALIDATION_ROOT: ${{ github.workspace }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Verify source hashes and CUDA device
-        run: |
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import hashlib,pathlib; pairs=[('hpc/normalization.py','114fd65aef0e490e648bdc213acefa068ad214984f9330b4a610c34152130c0d'),('tests/test_normalization.py','758d90b61c8a2b0a6a2485e58ae12b34e015ac4fb09db453dc87bd72dd0f099e'),('tests/utils.py','bccbb722ba316fe27730a2ec4a10ae93dd82a72d9fcdcb8bb739d108fc4aa539'),('baseline_normalization.py','0e6c5b8facbe341a27cf2ff4a0c67a6ca9933aa94d6dfb411f99525e6626e9b4'),('hpc_ops_fake_contract_runner_20261109.py','e5bf7bf77f0f55c75b994ddbf1bd6381fbe389e4ebba679636c31e66e6d2219b')]; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in pairs); print('Source hashes verified')"
-          if ($LASTEXITCODE -ne 0) { throw 'Source hash verification failed' }
-          Write-Host 'Patched commit: 352b95a97995d41f356933f4e8d93d5a7a8e62ce'
-          Write-Host 'Upstream baseline: 2a2e26562433a8ba4b504858f1c938eb7612c901'
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' -c "import torch; assert torch.cuda.is_available(); print('GPU:',torch.cuda.get_device_name(0),'PyTorch:',torch.__version__,'CUDA:',torch.version.cuda)"
-          if ($LASTEXITCODE -ne 0) { throw 'CUDA device check failed' }
-      - name: Confirm baseline failures
-        run: |
-          $env:HPC_NORMALIZATION_SOURCE = Join-Path $env:GITHUB_WORKSPACE 'baseline_normalization.py'
-          $output = & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 1 -or $output -notmatch '3 failed, 1 passed') { throw 'Unexpected baseline result' }
-          exit 0
-      - name: Run patched tests with a CUDA reference implementation
-        run: |
-          Remove-Item Env:HPC_NORMALIZATION_SOURCE -ErrorAction SilentlyContinue
-          & 'C:\PR\kvpress-gpu-venv-20261107\Scripts\python.exe' hpc_ops_fake_contract_runner_20261109.py
-          if ($LASTEXITCODE -ne 0) { throw 'Patched validation failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: sapientinc/HRM-Text
+        ref: aaa948ea674fd84b7bc455c9cfb455ecfefdf914
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Apply staged changes
+      shell: bash
+      run: 'set -euo pipefail
+
+        echo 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
+        | base64 -d | gzip -d | git apply -
+
+        git diff --check'
+    - name: Run regression tests
+      shell: bash
+      run: "set -euo pipefail\npython -m compileall -q evaluation models simple_inference_engine.py\
+        \ scripts/test_hrm_inference_depth.py\npython -m pip install -q torch --index-url\
+        \ https://download.pytorch.org/whl/cpu\npython -m pip install -q numpy einops\
+        \ pydantic\npython - <<'PY'\nimport os,sys,types,runpy\nfrom pathlib import\
+        \ Path\nimport torch\nfrom torch.nn import functional as F\nimport numpy as\
+        \ np\nfrom torch.utils import _pytree\nif Path(\"hrm\").exists():sys.path.insert(0,str(Path(\"\
+        hrm\").resolve()))\ntorch.manual_seed(71)\ntorch.set_num_threads(2)\ndevice=\"\
+        cuda\" if torch.cuda.is_available() else \"cpu\"\nprint('backend PyTorch SDPA\
+        \ reference',device,torch.__version__,torch.cuda.get_device_name() if torch.cuda.is_available()\
+        \ else '',flush=True)\n# Local reference for the FA3 KV kernel. Store rotary\
+        \ keys, apply padding and bottom-right causality.\ndef sdpa(q,k,v,k_cache,v_cache,cache_seqlens,num_splits,causal):\n\
+        \ b,n,h,d=q.shape\n lens=torch.as_tensor(cache_seqlens,device=q.device).expand(b)\n\
+        \ rows=torch.arange(b,device=q.device)[:,None]\n pos=lens[:,None]+torch.arange(n,device=q.device)\n\
+        \ k_cache[rows,pos]=k\n v_cache[rows,pos]=v\n keys=torch.arange(k_cache.size(1),device=q.device)\n\
+        \ end=pos+1 if causal else (lens+n)[:,None]\n mask=keys<end[:,None,:,None]\n\
+        \ y=F.scaled_dot_product_attention(q.transpose(1,2), k_cache.transpose(1,2),\
+        \ v_cache.transpose(1,2),attn_mask=mask)\n return y.transpose(1,2)\nfa=types.ModuleType('flash_attn_interface')\n\
+        fa._flash_attn_backward=fa.maybe_contiguous=None\nfa.flash_attn_with_kvcache=sdpa\n\
+        sys.modules['flash_attn_interface']=fa\nfrom models.baselines.hrm_nocarry_bp_warmup\
+        \ import HierarchicalReasoningModel as HRM\nfrom models.lm_head import LMHead\n\
+        torch.set_grad_enabled(False)\nif device==\"cuda\":\n runpy.run_module(\"\
+        scripts.test_hrm_inference_depth\",run_name=\"__main__\")\n print(\"native\
+        \ test script passed with reference attention\",flush=True)\nkw=dict(max_seq_len=32,n_layers=1,hidden_size=128,num_heads=2,expansion=2,init_type='lecun_normal',norm_type='pre',norm_eps=1e-5,pos_emb_type='rope',rope_theta=10000,H_cycles=2,L_cycles=3,vocab_size=97)\n\
+        def model(cfg):\n return LMHead(HRM(cfg),cfg).to(device=device,dtype=torch.bfloat16).eval()\n\
+        def cache_size(c):\n return sum(x.numel()*x.element_size() for x in _pytree.tree_leaves(c))\n\
+        x=torch.randint(0,97,(2,12),device=device)\nfor causal in ('prefixlm','causal'):\n\
+        \ for norm in ('pre','post'):\n  cfg=dict(kw,attn_type=causal,norm_type=norm)\n\
+        \  net=model(cfg)\n  for val in [0,False,-1,1.5]:\n   try:net.create_cache(h_cycles=val,max_batch_size=2,max_seq_len=32,dtype=torch.bfloat16,device=device)\n\
+        \   except ValueError:pass\n   else:raise AssertionError('invalid depth accepted')\n\
+        \  mem=[]\n  for depth in (1,3,None):\n   ref=model(dict(cfg,H_cycles=depth\
+        \ or 2))\n   ref.load_state_dict(net.state_dict())\n   options=dict(max_batch_size=2,max_seq_len=32,dtype=torch.bfloat16,device=device)\n\
+        \   c=net.create_cache(h_cycles=depth,**options)\n   rc=ref.create_cache(**options)\n\
+        \   mem.append(cache_size(c))\n   for st,n in [(0,8),(8,1),(9,1),(10,1),(11,1)]:\n\
+        \    lens=0 if st==0 else torch.full((2,),st,device=device,dtype=torch.int32)\n\
+        \    t=torch.arange(st,st+n,device=device)\n    b=dict(inputs=x[:,st:st+n],position_ids=t,cache_lengths=lens)\n\
+        \    if st:b['position_ids']=t.expand(2,n)\n    v=net(None,batch=dict(b,cache=c))[1]\n\
+        \    vref=ref(None,batch=dict(b,cache=rc))[1]\n    torch.testing.assert_close(v,vref,atol=0,rtol=0)\n\
+        \   torch.testing.assert_close(_pytree.tree_leaves(c),_pytree.tree_leaves(rc),rtol=0,atol=0)\n\
+        \  assert mem[0]*3==mem[1] and mem[0]*2==mem[-1]\n  assert net.model.H_cycles==2\n\
+        \  print('RESULT',causal,norm,'full logits/cache 15 steps matched, bytes 1/3/default',mem,flush=True)\n\
+        \nPY\n"
